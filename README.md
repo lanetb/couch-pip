@@ -1,12 +1,16 @@
-# Couch Air 0.1.4 • SteamOS test build
+# Couch Air 0.1.5 • SteamOS test build
 
 Mirror your iPhone in a resizable window over SteamOS games using Control Center. Couch Air is a Decky Loader plugin with automatic rotation, audio playback, YouTube controls and Jellyfin support. No iOS app is needed.
 
-**[Download the Decky installer](./Couch-Air-0.1.4.zip)** · [First use](#first-use) · [Troubleshooting](#troubleshooting)
+**[Download the Decky installer](./Couch-Air-0.1.5.zip)** · [First use](#first-use) · [Troubleshooting](#troubleshooting)
 
 Use the installer linked above for Decky. GitHub's **Code → Download ZIP** packages the entire development repository.
 
 Based on [Couch PiP 0.9.4 by CaraJean206](https://github.com/CaraJean206/couch-pip/tree/cc54e31bcc56d8db6e70cbc1438c120a86833d9f), which derives from Ross Squires' Picture in Picture. Couch Air uses separate settings and disables upstream updates. Disable other PiP plugins while testing.
+
+## Mirror volume in 0.1.5
+
+During mirroring, open Decky → Couch Air → Mirror volume. Adjust in 5% steps from mute to 100%. The setting is remembered separately from web playback. The default SteamOS route scales only the mirrored PCM. Direct audio uses pactl to target the current receiver stream and may take a moment to apply after reconnecting. If direct volume is unavailable, stop the receiver and disable Direct audio. No receiver rebuild is required.
 
 ## YouTube controls in 0.1.4
 
@@ -35,7 +39,7 @@ The new route sends 48 kHz stereo PCM over loopback to pacat or pw-cat. No recei
 
 ## First use
 
-1. In SteamOS Desktop Mode, save Couch-Air-0.1.4.zip in Downloads. Open Konsole and run the two lines below. Keep the ZIP for Decky.
+1. In SteamOS Desktop Mode, save Couch-Air-0.1.5.zip in Downloads. Open Konsole and run the two lines below. Keep the ZIP for Decky.
 2. Run as the same Steam user Decky uses, without sudo. The script downloads pinned UxPlay 1.74 source, checks its SHA-256 and uses rootless Podman to build a local Debian image with GStreamer. Allow several minutes and a few GB of free space for image layers. It does not change SteamOS's read-only system partition.
 3. In Gaming Mode open Decky settings, enable Developer Mode, then choose Developer → Install Plugin from ZIP File and select the original ZIP.
 4. Close any open web picture. Open Decky → Couch Air → Mirror iPhone. On iPhone open Control Center → Screen Mirroring → Couch Air. Enter the six digits shown on the TV if prompted. Start with Photos or the Home Screen. For a large image rotate the phone to landscape if the app supports it.
@@ -43,7 +47,7 @@ The new route sends 48 kHz stereo PCM over loopback to pacat or pw-cat. No recei
 
 ```bash
 cd ~/Downloads
-unzip -p Couch-Air-0.1.4.zip couch-air/setup-receiver.sh > setup-receiver.sh && bash setup-receiver.sh
+unzip -p Couch-Air-0.1.5.zip couch-air/setup-receiver.sh > setup-receiver.sh && bash setup-receiver.sh
 ```
 
 ## Troubleshooting

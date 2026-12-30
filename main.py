@@ -1602,8 +1602,12 @@ _spec.loader.exec_module(_mirror)
 
 
 class Plugin:
-    async def air_start(self, audio=True, direct=False):
+    async def air_start(self, audio=True, direct=False, volume=100):
+        self.receiver.set_volume(volume)
         return await self.receiver.start(bool(audio), bool(direct))
+
+    async def air_volume(self, volume):
+        return self.receiver.set_volume(volume)
 
     async def air_status(self):
         return self.receiver.status()

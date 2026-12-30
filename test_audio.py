@@ -1,5 +1,7 @@
 """Check GStreamer PCM -> relay -> pacat -> isolated PulseAudio monitor."""
 import asyncio
+from array import array
+import json
 import ctypes as C
 import os
 import subprocess
@@ -29,6 +31,35 @@ async def check():
                 if any(packet):
                     return
         await asyncio.wait_for(detect(),6)
+        async def peak(level):
+            r.set_volume(level)
+            # Drain old buffers before measuring the new level.
+            await monitor.stdout.readexactly(260000)
+            samples = array("h", await monitor.stdout.readexactly(24000))
+            return max(map(abs, samples))
+        full, half, muted, restored = [await asyncio.wait_for(peak(n),3) for n in (100,50,0,100)]
+        print("Measured peaks", full, half, muted, restored)
+        assert full > 100 and abs(half/full-.5)<.03 and muted<5 and restored>=full*.98
+        ident = "couch-air-test"
+        other = gst.gst_parse_launch(b"audiotestsrc is-live=true ! pulsesink client-name=couch-air-test",None)
+        assert other and gst.gst_element_set_state(other,4)
+        task = asyncio.create_task(r._direct_volume(ident))
+        try:
+            await asyncio.sleep(.45)
+            async def levels():
+                rows = json.loads(await r._pactl("-f","json","list","sink-inputs"))
+                return {row["properties"]["application.name"]: next(iter(row["volume"].values()))["value_percent"] for row in rows}
+            before = await levels()
+            r.set_volume(35)
+            await asyncio.sleep(.45)
+            after = await levels()
+            print("Direct route isolation",before,after)
+            assert after[ident]=="35%" and before["Couch Air"]==after["Couch Air"]
+        finally:
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
+            gst.gst_element_set_state(other,1)
+            r.sound="SteamOS audio"
         print(r.status()["sound"])
         assert "signal" in r.status()["sound"]
     finally:

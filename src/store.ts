@@ -7,6 +7,7 @@ export interface Bookmark {
 }
 
 export interface State {
+    mirrorVolume:number;
     autoSkip:boolean;
     trimBars:boolean;
     air?: {sound:string; url:string; code:string; live:boolean; running:boolean; error:string};
@@ -32,9 +33,10 @@ export interface State {
 }
 
 const STORAGE_KEY = "couch-air";
-const PERSISTED: (keyof State)[] = ["autoSkip","trimBars","position", "margin", "size", "url", "bookmarks", "useDevicePixels", "autofill", "posX", "posY", "safe", "dark", "opacity", "volume"];
+const PERSISTED: (keyof State)[] = ["mirrorVolume","autoSkip","trimBars","position", "margin", "size", "url", "bookmarks", "useDevicePixels", "autofill", "posX", "posY", "safe", "dark", "opacity", "volume"];
 
 const defaults: State = {
+    mirrorVolume:100,
     autoSkip:false,
     trimBars:true,
     viewMode: ViewMode.Closed,

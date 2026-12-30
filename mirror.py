@@ -1,5 +1,7 @@
 """On-demand UxPlay process and loopback-only MJPEG relay."""
 import asyncio
+import json
+from array import array
 import os
 import secrets
 import time
@@ -86,7 +88,7 @@ def command(port, code, audio, ident):
     pulse = runtime + "/pulse/native"
     args = ["-n", "Couch Air", "-nh", "-pw", code, "-s", "1280x720",
             "-fps", "30", "-avdec", "-vs", sink(port),
-            "-as", audio_sink(audio) if type(audio) is int else ("pulsesink" if audio else "0")]
+            "-as", audio_sink(audio) if type(audio) is int else (f"pulsesink client-name={ident}" if audio else "0")]
     native = shutil.which("uxplay")
     if native:
         return [native, *args]
@@ -106,6 +108,9 @@ class Receiver:
     def __init__(self):
         self.lock = asyncio.Lock()
         self.players = set()
+        self.volume = 100
+        self.direct_task = None
+        self.volume_changed = asyncio.Event()
         self.sound = "Audio off"
         self.audio_time = 0
         self.signal_time = 0
@@ -119,6 +124,56 @@ class Receiver:
         self.changed = asyncio.Event()
         self.sender = None
         self.container = None
+
+    def set_volume(self, level):
+        self.volume = max(0, min(100, int(level)))
+        self.volume_changed.set()
+        return self.volume
+
+    def _scale_pcm(self, data):
+        # Stereo signed 16-bit little-endian PCM on SteamOS x86-64.
+        if self.volume == 100:
+            return data
+        if not self.volume:
+            return bytes(len(data))
+        gain = self.volume / 100
+        return array("h", (round(x * gain) for x in memoryview(data).cast("h"))).tobytes()
+
+    async def _pactl(self, *args):
+        child = await asyncio.create_subprocess_exec(
+            "pactl", *args, env=launch_env(), stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL)
+        try:
+            out, _ = await asyncio.wait_for(child.communicate(), 2)
+            if child.returncode:
+                raise OSError("pactl failed")
+            return out
+        finally:
+            if child.returncode is None:
+                child.kill()
+                await child.wait()
+
+    async def _direct_volume(self, ident):
+        # UxPlay can replace its output on reconnect. Only touch this session.
+        applied = {}
+        while True:
+            self.volume_changed.clear()
+            try:
+                rows = json.loads(await self._pactl("-f", "json", "list", "sink-inputs"))
+                ids = {str(row["index"]) for row in rows
+                       if row.get("properties", {}).get("application.name") == ident}
+                level = self.volume
+                for index in ids:
+                    if applied.get(index) != level:
+                        await self._pactl("set-sink-input-volume", index, f"{level}%")
+                applied = {idx: level for idx in ids}
+                self.sound = "Direct receiver audio"
+            except (OSError, ValueError, asyncio.TimeoutError):
+                self.sound = "Direct volume unavailable • switch off Direct audio"
+            try:
+                await asyncio.wait_for(self.volume_changed.wait(), 1.5)
+            except asyncio.TimeoutError:
+                pass
 
     def status(self):
         running = self.proc is not None and self.proc.returncode is None
@@ -161,6 +216,11 @@ class Receiver:
                 self.proc = await asyncio.create_subprocess_exec(
                     *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
                     env=env, stdin=asyncio.subprocess.DEVNULL)
+                if route is True:
+                    if shutil.which("pactl"):
+                        self.direct_task = asyncio.create_task(self._direct_volume(ident))
+                    else:
+                        self.sound = "Direct volume unavailable • switch off Direct audio"
                 self.container = ident if cmd[0] == "podman" else None
                 # The output reader never needs the lifecycle lock. Collect fast
                 # failures here before returning a result to the panel.
@@ -203,6 +263,10 @@ class Receiver:
             return self.status()
 
     async def _close(self):
+        if self.direct_task:
+            self.direct_task.cancel()
+            await asyncio.gather(self.direct_task, return_exceptions=True)
+            self.direct_task = None
         proc, self.proc = self.proc, None
         for server in self.servers:
             server.close()
@@ -243,6 +307,7 @@ class Receiver:
         # UxPlay can open multiple codec sockets. Start playback on first data.
         self.clients.add(writer)
         player = None
+        carry = b""
         try:
             while data := await reader.read(8192):
                 if writer.is_closing():
@@ -260,7 +325,13 @@ class Receiver:
                 self.audio_time = time.monotonic()
                 if data.count(0) != len(data):
                     self.signal_time = self.audio_time
-                player.stdin.write(data)
+                # TCP chunks may split a sample or a stereo pair.
+                data = carry + data
+                split = len(data) - len(data) % 4
+                carry = data[split:]
+                if not split:
+                    continue
+                player.stdin.write(self._scale_pcm(data[:split]))
                 await asyncio.wait_for(player.stdin.drain(), 2)
         except (OSError, asyncio.TimeoutError):
             if not writer.is_closing():

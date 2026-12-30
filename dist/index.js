@@ -378,8 +378,9 @@ var import_react4 = __toESM(require_react(), 1);
 // src/store.ts
 var import_react3 = __toESM(require_react(), 1);
 var STORAGE_KEY = "couch-air";
-var PERSISTED = ["autoSkip", "trimBars", "position", "margin", "size", "url", "bookmarks", "useDevicePixels", "autofill", "posX", "posY", "safe", "dark", "opacity", "volume"];
+var PERSISTED = ["mirrorVolume", "autoSkip", "trimBars", "position", "margin", "size", "url", "bookmarks", "useDevicePixels", "autofill", "posX", "posY", "safe", "dark", "opacity", "volume"];
 var defaults = {
+  mirrorVolume: 100,
   autoSkip: false,
   trimBars: true,
   viewMode: 3 /* Closed */,
@@ -449,6 +450,7 @@ var useStore = () => {
 // src/air.tsx
 var import_jsx_runtime = __toESM(require_jsx_runtime(), 1);
 var start = callable("air_start");
+var volume = callable("air_volume");
 var status = callable("air_status");
 var stop = callable("air_stop");
 var serial = 0;
@@ -461,7 +463,7 @@ async function stopAir() {
   }
 }
 function AirPanel() {
-  const { air, opacity, viewMode, trimBars } = useStore();
+  const { air, opacity, viewMode, trimBars, mirrorVolume } = useStore();
   const [audio, setAudio] = (0, import_react4.useState)(true);
   const [direct, setDirect] = (0, import_react4.useState)(false);
   const [busy, setBusy] = (0, import_react4.useState)(false);
@@ -476,7 +478,7 @@ function AirPanel() {
         await stop();
         if (id === serial) setState({ air: void 0, viewMode: 3 /* Closed */ });
       } else {
-        const result = await start(audio, direct);
+        const result = await start(audio, direct, mirrorVolume);
         if (id !== serial) return;
         if (getState().viewMode !== 3 /* Closed */) {
           await stop();
@@ -491,6 +493,15 @@ function AirPanel() {
       setBusy(false);
     }
   }
+  const adjustVolume = async (v) => {
+    setState({ mirrorVolume: v });
+    try {
+      await volume(v);
+      setError("");
+    } catch {
+      setError("Could not change mirror volume. Try again.");
+    }
+  };
   const problem = error || air?.error;
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_ui2.PanelSection, { title: "iPhone \xB7 Screen Mirroring", children: [
     problem && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontSize: 14, lineHeight: 1.4, whiteSpace: "normal", overflowWrap: "anywhere", padding: "8px 0", color: "#ffc4af" }, children: problem }) }),
@@ -509,6 +520,20 @@ function AirPanel() {
       audio && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.ToggleField, { label: "Direct audio", description: "Use the original receiver output if SteamOS playback fails.", checked: direct, onChange: setDirect }) })
     ] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontSize: 14, padding: "6px 0" }, children: air.sound }) }),
+      air.running && air.sound !== "Audio off" && !air.sound.startsWith("Direct volume unavailable") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        import_ui2.SliderField,
+        {
+          label: "Mirror volume",
+          min: 0,
+          max: 100,
+          step: 5,
+          showValue: true,
+          valueSuffix: "%",
+          value: mirrorVolume,
+          resetValue: 100,
+          onChange: adjustVolume
+        }
+      ) }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.ButtonItem, { layout: "below", onClick: () => setState({ viewMode: viewMode === 2 /* Picture */ ? 1 /* Expand */ : 2 /* Picture */ }), children: viewMode === 2 /* Picture */ ? "Expand" : "Back to PiP" }) }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
         import_ui2.ToggleField,
@@ -872,11 +897,11 @@ var computeBounds = (s, obs, ratio) => {
   }
   return { x: Math.round(x), y: Math.round(y), width, height };
 };
-var useAutoAttach = (url, autofill, safe, dark, opacity, volume, autoSkip) => {
+var useAutoAttach = (url, autofill, safe, dark, opacity, volume2, autoSkip) => {
   (0, import_react5.useEffect)(() => {
     let cancelled = false;
     (async () => {
-      await setOptions(autofill, safe, dark, opacity, volume, autoSkip);
+      await setOptions(autofill, safe, dark, opacity, volume2, autoSkip);
       if (safe && dark === "off" && opacity >= 0.999) return;
       const r = await ensureAttached(url, 20);
       if (!cancelled && !r.ok) console.warn("Couch PiP: couldn't connect to page", r.error);
@@ -884,7 +909,7 @@ var useAutoAttach = (url, autofill, safe, dark, opacity, volume, autoSkip) => {
     return () => {
       cancelled = true;
     };
-  }, [url, autofill, safe, dark, opacity, volume, autoSkip]);
+  }, [url, autofill, safe, dark, opacity, volume2, autoSkip]);
 };
 var Pip = () => {
   const s = useStore();

@@ -1,6 +1,6 @@
 {
   "name": "couch-air",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "iPhone Screen Mirroring and web video over SteamOS games. Requires UxPlay or the included receiver setup.",
   "author": "Couch Air contributors (fork of CaraJean206 / Ross Squires)",
   "contributors": [

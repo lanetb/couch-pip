@@ -6,7 +6,8 @@ import { getState, setState, State, useStore } from "./store";
 import { ViewMode } from "./util";
 
 type Status = NonNullable<State["air"]>;
-const start = callable<[boolean,boolean], Status>("air_start");
+const start = callable<[boolean,boolean,number], Status>("air_start");
+const volume = callable<[number], number>("air_volume");
 const status = callable<[], Status>("air_status");
 const stop = callable<[], Status>("air_stop");
 let serial = 0;
@@ -16,7 +17,7 @@ export async function stopAir() {
 }
 
 export function AirPanel() {
-    const { air, opacity, viewMode, trimBars } = useStore();
+    const { air, opacity, viewMode, trimBars, mirrorVolume } = useStore();
     const [audio, setAudio] = useState(true);
     const [direct, setDirect] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -31,7 +32,7 @@ export function AirPanel() {
                 await stop();
                 if (id === serial) setState({ air: undefined, viewMode: ViewMode.Closed });
             } else {
-                const result = await start(audio,direct);
+                const result = await start(audio,direct,mirrorVolume);
                 if (id !== serial) return;
                 if (getState().viewMode !== ViewMode.Closed) { await stop(); return; }
                 if (!result.running) setError(result.error);
@@ -40,6 +41,15 @@ export function AirPanel() {
         } catch (err) { setError(String(err)); }
         finally { setBusy(false); }
     }
+    const adjustVolume = async (v:number) => {
+        setState({mirrorVolume:v});
+        try {
+            await volume(v);
+            setError("");
+        } catch {
+            setError("Could not change mirror volume. Try again.");
+        }
+    };
     const problem = error || air?.error;
     return <PanelSection title="iPhone · Screen Mirroring">
         {problem && <PanelSectionRow><div style={{fontSize:14,lineHeight:1.4,whiteSpace:"normal",overflowWrap:"anywhere",padding:"8px 0",color:"#ffc4af"}}>
@@ -58,6 +68,10 @@ export function AirPanel() {
         </> :
         <>
         <PanelSectionRow><div style={{fontSize:14,padding:"6px 0"}}>{air.sound}</div></PanelSectionRow>
+        {air.running && air.sound !== "Audio off" && !air.sound.startsWith("Direct volume unavailable") &&
+            <PanelSectionRow><SliderField label="Mirror volume" min={0} max={100} step={5}
+                showValue valueSuffix="%" value={mirrorVolume} resetValue={100}
+                onChange={adjustVolume}/></PanelSectionRow>}
         <PanelSectionRow><ButtonItem layout="below" onClick={() => setState({viewMode: viewMode === ViewMode.Picture ? ViewMode.Expand : ViewMode.Picture})}>
             {viewMode === ViewMode.Picture ? "Expand" : "Back to PiP"}</ButtonItem></PanelSectionRow>
         <PanelSectionRow><ToggleField label="Trim black bars" checked={trimBars}
