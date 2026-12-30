@@ -1,20 +1,12 @@
 {
-  "name": "couch-pip",
-  "version": "0.9.4",
-  "description": "Picture-in-picture video over games on SteamOS, sized for TVs, with a controller remote",
-  "author": "CaraJean206",
+  "name": "couch-air",
+  "version": "0.1.4",
+  "description": "iPhone Screen Mirroring and web video over SteamOS games. Requires UxPlay or the included receiver setup.",
+  "author": "Couch Air contributors (fork of CaraJean206 / Ross Squires)",
   "contributors": [
     "Ross Squires (original Picture in Picture plugin)"
   ],
   "license": "BSD-3-Clause",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/CaraJean206/couch-pip.git"
-  },
-  "homepage": "https://github.com/CaraJean206/couch-pip#readme",
-  "bugs": {
-    "url": "https://github.com/CaraJean206/couch-pip/issues"
-  },
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
@@ -30,6 +22,7 @@
   "devDependencies": {
     "@decky/ui": "^4.11.0",
     "@types/react": "18.3.3",
+    "@types/react-dom": "^18.3.7",
     "esbuild": "0.28.2",
     "typescript": "^5.6.2"
   },

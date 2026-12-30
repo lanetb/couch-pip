@@ -385,6 +385,46 @@ JS_MEDIA = r"""
 # - fills automatically when a real video starts (not muted previews/trailers)
 # - turns the sites' own fullscreen buttons into "fill the PiP window"
 # - draws the trackpad mouse cursor
+# Both controls use the site's enabled button, including its countdown rules.
+JS_YT_SKIP = r"""
+(auto=false) => {
+  if (window !== window.top || !['youtube.com','www.youtube.com','m.youtube.com'].includes(location.hostname))
+    return 'Open YouTube in Couch Air first';
+  const controls = [
+    '.ytp-skip-ad-button', '.ytp-ad-skip-button-modern', '.ytp-ad-skip-button',
+    '.videoAdUiSkipButton', '.ytp-skip-ad-button__container button',
+    '.ytp-ad-skip-button-container button'
+  ].join(',');
+  for (const player of document.querySelectorAll('#movie_player, .html5-video-player')) {
+    for (const btn of player.querySelectorAll(controls)) {
+      if (!btn.matches('button,[role=button]') || btn.matches(':disabled') ||
+          btn.closest('[hidden],[inert],[aria-hidden=true],[aria-disabled=true],[disabled]')) continue;
+      const rect=btn.getBoundingClientRect();
+      if (!rect.width || !rect.height || rect.right<=0 || rect.bottom<=0 ||
+          rect.left>=innerWidth || rect.top>=innerHeight) continue;
+      let shown=true;
+      for(let node=btn; node; node=node.parentElement){
+        const style=getComputedStyle(node);
+        if(style.display==='none' || style.visibility!=='visible' || Number(style.opacity)===0){
+          shown=false;break;
+        }
+      }
+      if (!shown || getComputedStyle(btn).pointerEvents==='none') continue;
+      const top=document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2);
+      if (!top || !btn.contains(top)) continue;
+      const label=(btn.innerText || btn.getAttribute('aria-label') || '').trim();
+      if (/\d/.test(label)) continue;
+      const now=performance.now();
+      if (auto && now-(window.__cairLastSkip ?? -5000)<1800) return '';
+      window.__cairLastSkip=now;
+      btn.click();
+      return 'Skip button pressed';
+    }
+  }
+  return 'No skippable ad right now';
+}
+"""
+
 JS_HELPER = r"""
 (() => {
   // Google's sign-in: a passkey / security key request opens a browser dialog
@@ -405,6 +445,13 @@ JS_HELPER = r"""
   }
 
   const OPTS = __OPTS__;
+  if (window === window.top && ['youtube.com','www.youtube.com','m.youtube.com'].includes(location.hostname)) {
+    clearInterval(window.__cairSkipTimer);
+    if (OPTS.autoSkip && !OPTS.safe) {
+      const skip = __YT_SKIP__;
+      window.__cairSkipTimer = setInterval(() => skip(true), 500);
+    }
+  }
 
   // Transparency: make the whole page see-through (the browser's own
   // background is made transparent from the backend).
@@ -1548,26 +1595,34 @@ def _is_steam_page(url: str) -> bool:
     return any(host == d or host.endswith("." + d) for d in STEAM_DOMAINS)
 
 
-# Forgejo update check (forgejo_update.py, shared by all the plugins).
 import importlib.util as _ilu
-_fu_spec = _ilu.spec_from_file_location(
-    "forgejo_update", os.path.join(os.path.dirname(os.path.abspath(__file__)), "forgejo_update.py"))
-forgejo_update = _ilu.module_from_spec(_fu_spec)
-_fu_spec.loader.exec_module(forgejo_update)
-ForgejoUpdates = forgejo_update.ForgejoUpdates
+_spec = _ilu.spec_from_file_location("mirror", os.path.join(os.path.dirname(os.path.abspath(__file__)), "mirror.py"))
+_mirror = _ilu.module_from_spec(_spec)
+_spec.loader.exec_module(_mirror)
 
 
-class Plugin(ForgejoUpdates):
+class Plugin:
+    async def air_start(self, audio=True, direct=False):
+        return await self.receiver.start(bool(audio), bool(direct))
+
+    async def air_status(self):
+        return self.receiver.status()
+
+    async def air_stop(self):
+        return await self.receiver.stop()
+
     session: CDPSession | None = None
     lock: asyncio.Lock | None = None
     opts: dict = {"autofill": True, "safe": False, "dark": "prefer", "opacity": 1.0}
     helper_script_id: str | None = None
 
     async def _main(self):
+        self.receiver = _mirror.Receiver()
         self.lock = asyncio.Lock()
         log.info("Couch PiP backend started")
 
     async def _unload(self):
+        await self.receiver.stop()
         if getattr(self, "pad_reader", None):
             self.pad_reader.stop()
         if self.session:
@@ -1641,7 +1696,7 @@ class Plugin(ForgejoUpdates):
         return {"ok": True, "id": t["id"], "url": t.get("url"), "title": t.get("title")}
 
     def _helper_source(self) -> str:
-        return JS_HELPER.replace("__OPTS__", json.dumps(self.opts))
+        return JS_HELPER.replace("__OPTS__", json.dumps(self.opts)).replace("__YT_SKIP__", JS_YT_SKIP)
 
     async def _apply_view_settings(self):
         """Dark mode and see-through background. These are browser settings for
@@ -1689,13 +1744,13 @@ class Plugin(ForgejoUpdates):
             log.warning(f"couldn't run page helper: {e}")
 
     async def set_options(self, autofill: bool, safe: bool = False, dark: str = "prefer", opacity: float = 1.0,
-                          volume: float | None = None):
+                          volume: float | None = None, auto_skip: bool = False):
         was_safe = bool(self.opts.get("safe"))
         try:
             opacity = min(1.0, max(0.2, float(opacity)))
         except (TypeError, ValueError):
             opacity = 1.0
-        self.opts = {**self.opts, "autofill": bool(autofill), "safe": bool(safe),
+        self.opts = {**self.opts, "autoSkip": bool(auto_skip), "autofill": bool(autofill), "safe": bool(safe),
                      "dark": dark if dark in ("off", "prefer", "force") else "off", "opacity": opacity}
         try:
             self.opts["volume"] = None if volume is None else min(1.0, max(0.0, float(volume)))
@@ -1936,6 +1991,8 @@ class Plugin(ForgejoUpdates):
         return await self._safe(run())
 
     async def media(self, action: str, amount: float = 0):
+        if action == "skip_youtube":
+            return await self._safe(self._eval("(" + JS_YT_SKIP + ")()"))
         return await self._safe(self._eval(JS_MEDIA % (json.dumps(action), json.dumps(amount))))
 
     async def back(self):

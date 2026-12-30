@@ -1,6 +1,8 @@
 import { Router, findModuleChild, findModuleExport, getGamepadNavigationTrees } from "@decky/ui";
 import { useEffect, useState } from "react";
 
+import { emptyFit, fittedSize } from "./fit";
+import { AirPicture } from "./air";
 import * as backend from "./backend";
 import { State, useStore } from "./store";
 import { ViewMode, ASPECT, getScreen, placeOf } from "./util";
@@ -44,7 +46,7 @@ const findCompositionHook = (): ((c: UIComposition, name?: string) => void) | nu
 };
 const moduleCompositionHook = findCompositionHook();
 
-const REQUEST_NAME = "CouchPiP";
+const REQUEST_NAME = "CouchAir";
 
 /** The main window's composition store. Newer Steam builds (the Vite client)
  * keep the hook above out of reach, but this store is still there and does
@@ -216,7 +218,7 @@ const useObstructions = () => {
     return state;
 };
 
-export const computeBounds = (s: State, obs: { nav: number; qam: number }): Rect => {
+export const computeBounds = (s: State, obs: { nav: number; qam: number }, ratio?: number): Rect => {
     const screen = getScreen();
     // Space not covered by Steam's side menu or Quick Access Menu.
     const area = {
@@ -239,7 +241,12 @@ export const computeBounds = (s: State, obs: { nav: number; qam: number }): Rect
     const margin = Math.round(screen.height * (s.viewMode === ViewMode.Expand ? 0.04 : s.margin));
     const box = { x: area.x + margin, y: area.y + margin, width: area.width - margin * 2, height: area.height - margin * 2 };
 
-    if (s.viewMode === ViewMode.Expand) return box;
+    if (s.viewMode === ViewMode.Expand) {
+        if (!ratio) return box;
+        const fit=fittedSize(ratio,box.width,box.height);
+        return {...fit,x:Math.round(box.x+(box.width-fit.width)/2),
+            y:Math.round(box.y+(box.height-fit.height)/2)};
+    }
 
     // The picture's real place uses the whole screen, so it doesn't move when
     // Steam's menus open and close.
@@ -255,6 +262,12 @@ export const computeBounds = (s: State, obs: { nav: number; qam: number }): Rect
     if (height > full.height) {
         height = full.height;
         width = Math.round(height / ASPECT);
+    }
+
+    if (ratio) {
+        const fit=fittedSize(ratio,box.width,box.height,screen.width*s.size);
+        width=fit.width;
+        height=fit.height;
     }
 
     // Place anywhere on screen: 0 = left/top edge, 1 = right/bottom edge.
@@ -277,12 +290,12 @@ export const computeBounds = (s: State, obs: { nav: number; qam: number }): Rect
 
 /** Connect to the page as soon as it loads, so scrollbars hide and auto-fill works. */
 const useAutoAttach = (
-    url: string, autofill: boolean, safe: boolean, dark: string, opacity: number, volume: number | null,
+    url: string, autofill: boolean, safe: boolean, dark: string, opacity: number, volume: number | null, autoSkip: boolean,
 ) => {
     useEffect(() => {
         let cancelled = false;
         (async () => {
-            await backend.setOptions(autofill, safe, dark, opacity, volume);
+            await backend.setOptions(autofill, safe, dark, opacity, volume, autoSkip);
             // Safe mode only connects when the remote is used, unless dark mode or
             // transparency need the connection (they don't change the page itself).
             if (safe && dark === "off" && opacity >= 0.999) return;
@@ -292,12 +305,12 @@ const useAutoAttach = (
         return () => {
             cancelled = true;
         };
-    }, [url, autofill, safe, dark, opacity, volume]);
+    }, [url, autofill, safe, dark, opacity, volume, autoSkip]);
 };
 
 const Pip = () => {
     const s = useStore();
-    useAutoAttach(s.url, s.autofill, s.safe, s.dark, s.opacity, s.volume);
+    useAutoAttach(s.url, s.autofill, s.safe, s.dark, s.opacity, s.volume, s.autoSkip);
     const obs = useObstructions();
     const bounds = computeBounds(s, s.viewMode === ViewMode.Remote ? { nav: 0, qam: 0 } : obs);
     return (
@@ -312,12 +325,20 @@ const Pip = () => {
 };
 
 export const PipOuter = () => {
-    const { viewMode } = useStore();
+    const { viewMode, air } = useStore();
     if (viewMode === ViewMode.Closed) return null;
     return (
         <>
             <OverGame />
-            <Pip />
+            {air ? <Mirror /> : <Pip />}
         </>
     );
 };
+
+function Mirror() {
+    const s = useStore();
+    const [fit,setFit]=useState(emptyFit);
+    const active=s.air?.live ? fit : emptyFit;
+    const bounds = computeBounds(s, useObstructions(),active.ratio);
+    return <AirPicture bounds={bounds} fit={active} onFit={setFit} />;
+}

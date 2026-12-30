@@ -213,7 +213,7 @@ function FaBackward(props) {
 
 // src/util.ts
 var import_ui = __toESM(require_ui(), 1);
-var PLUGIN_NAME = "Couch PiP";
+var PLUGIN_NAME = "Couch Air";
 var POSITION_LABELS = {
   [7 /* TopLeft */]: "Top left",
   [0 /* Top */]: "Top",
@@ -295,14 +295,93 @@ var fetchNoCors = api.fetchNoCors;
 var definePlugin = (fn) => () => fn();
 
 // src/pip.tsx
+var import_ui3 = __toESM(require_ui(), 1);
+var import_react5 = __toESM(require_react(), 1);
+
+// src/fit.ts
+var emptyFit = { ratio: 16 / 9, x: 0, y: 0 };
+function measure(ctx, img, trim) {
+  const w = img.naturalWidth, h = img.naturalHeight;
+  if (!w || !h) return null;
+  const full = { ratio: w / h, x: 0, y: 0 };
+  if (!trim) return full;
+  const { width: W, height: H } = ctx.canvas;
+  try {
+    let border2 = function(a, b, len) {
+      if (Math.abs(a - b) > len * 0.035 || Math.min(a, b) < len * 0.012) return 0;
+      return Math.min(a, b) / len;
+    };
+    var border = border2;
+    ctx.drawImage(img, 0, 0, W, H);
+    const pixels = ctx.getImageData(0, 0, W, H).data;
+    let left = W, right = -1, top = H, bottom = -1, count = 0;
+    for (let y2 = 0, i = 0; y2 < H; y2++) for (let x2 = 0; x2 < W; x2++, i += 4) {
+      if (Math.max(pixels[i], pixels[i + 1], pixels[i + 2]) <= 19) continue;
+      left = Math.min(left, x2);
+      right = Math.max(right, x2);
+      top = Math.min(top, y2);
+      bottom = Math.max(bottom, y2);
+      count++;
+    }
+    if (count < W * H * 0.012) return null;
+    let x = border2(left, W - 1 - right, W), y = border2(top, H - 1 - bottom, H);
+    if (x >= y) y = 0;
+    else x = 0;
+    const ratio = w / h * (1 - 2 * x) / (1 - 2 * y);
+    return ratio < 0.4 || ratio > 2.5 ? full : { ratio, x, y };
+  } catch {
+    return full;
+  }
+}
+function watchFit(img, trim, apply) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 320;
+  canvas.height = 240;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  let last, pending;
+  let dims = "";
+  const same = (a, b) => a && Math.abs(a.x - b.x) < 5e-3 && Math.abs(a.y - b.y) < 5e-3 && Math.abs(a.ratio / b.ratio - 1) < 0.012;
+  const update = () => {
+    if (!ctx || !img.naturalHeight || !img.naturalWidth) return;
+    const current = img.naturalWidth + "x" + img.naturalHeight;
+    const fit = measure(ctx, img, trim) ?? (current !== dims ? { ratio: img.naturalWidth / img.naturalHeight, x: 0, y: 0 } : null);
+    if (!fit) {
+      pending = void 0;
+      return;
+    }
+    if (same(last, fit)) {
+      pending = void 0;
+      return;
+    }
+    if (current === dims && !same(pending, fit)) {
+      pending = fit;
+      return;
+    }
+    dims = current;
+    last = fit;
+    pending = void 0;
+    apply(fit);
+  };
+  update();
+  const timer = setInterval(update, 180);
+  return () => clearInterval(timer);
+}
+function fittedSize(ratio, maxWidth, maxHeight, longEdge = Infinity) {
+  const width = Math.min(maxWidth, maxHeight * ratio, longEdge, longEdge * ratio);
+  return { width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(width / ratio)) };
+}
+
+// src/air.tsx
 var import_ui2 = __toESM(require_ui(), 1);
 var import_react4 = __toESM(require_react(), 1);
 
 // src/store.ts
 var import_react3 = __toESM(require_react(), 1);
-var STORAGE_KEY = "couch-pip";
-var PERSISTED = ["position", "margin", "size", "url", "bookmarks", "useDevicePixels", "autofill", "posX", "posY", "safe", "dark", "opacity", "volume"];
+var STORAGE_KEY = "couch-air";
+var PERSISTED = ["autoSkip", "trimBars", "position", "margin", "size", "url", "bookmarks", "useDevicePixels", "autofill", "posX", "posY", "safe", "dark", "opacity", "volume"];
 var defaults = {
+  autoSkip: false,
+  trimBars: true,
   viewMode: 3 /* Closed */,
   previousMode: 2 /* Picture */,
   position: 1 /* TopRight */,
@@ -367,6 +446,176 @@ var useStore = () => {
   return s;
 };
 
+// src/air.tsx
+var import_jsx_runtime = __toESM(require_jsx_runtime(), 1);
+var start = callable("air_start");
+var status = callable("air_status");
+var stop = callable("air_stop");
+var serial = 0;
+async function stopAir() {
+  ++serial;
+  try {
+    await stop();
+  } catch (err) {
+    console.warn(err);
+  }
+}
+function AirPanel() {
+  const { air, opacity, viewMode, trimBars } = useStore();
+  const [audio, setAudio] = (0, import_react4.useState)(true);
+  const [direct, setDirect] = (0, import_react4.useState)(false);
+  const [busy, setBusy] = (0, import_react4.useState)(false);
+  const [error, setError] = (0, import_react4.useState)("");
+  async function change() {
+    if (busy) return;
+    const id = ++serial;
+    setBusy(true);
+    setError("");
+    try {
+      if (air) {
+        await stop();
+        if (id === serial) setState({ air: void 0, viewMode: 3 /* Closed */ });
+      } else {
+        const result = await start(audio, direct);
+        if (id !== serial) return;
+        if (getState().viewMode !== 3 /* Closed */) {
+          await stop();
+          return;
+        }
+        if (!result.running) setError(result.error);
+        else setState({ air: result, viewMode: 2 /* Picture */, visible: true });
+      }
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const problem = error || air?.error;
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_ui2.PanelSection, { title: "iPhone \xB7 Screen Mirroring", children: [
+    problem && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontSize: 14, lineHeight: 1.4, whiteSpace: "normal", overflowWrap: "anywhere", padding: "8px 0", color: "#ffc4af" }, children: problem }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      import_ui2.ButtonItem,
+      {
+        layout: "below",
+        disabled: busy,
+        description: problem ? void 0 : air ? (air.live ? "Receiving video" : "Control Center \u2192 Screen Mirroring \u2192 Couch Air") + " \xB7 Password " + air.code : "Use the same local network. Run setup-receiver.sh once before starting.",
+        onClick: change,
+        children: busy ? "Please wait\u2026" : air ? air.running ? "Stop receiver" : "Dismiss" : "Mirror iPhone"
+      }
+    ) }),
+    !air ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.ToggleField, { label: "Play iPhone audio", checked: audio, onChange: setAudio }) }),
+      audio && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.ToggleField, { label: "Direct audio", description: "Use the original receiver output if SteamOS playback fails.", checked: direct, onChange: setDirect }) })
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontSize: 14, padding: "6px 0" }, children: air.sound }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.ButtonItem, { layout: "below", onClick: () => setState({ viewMode: viewMode === 2 /* Picture */ ? 1 /* Expand */ : 2 /* Picture */ }), children: viewMode === 2 /* Picture */ ? "Expand" : "Back to PiP" }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        import_ui2.ToggleField,
+        {
+          label: "Trim black bars",
+          checked: trimBars,
+          onChange: (v) => setState({ trimBars: v })
+        }
+      ) }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_ui2.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        import_ui2.SliderField,
+        {
+          label: "Opacity",
+          min: 30,
+          max: 100,
+          step: 5,
+          showValue: true,
+          valueSuffix: "%",
+          value: Math.round(opacity * 100),
+          onChange: (v) => setState({ opacity: v / 100 })
+        }
+      ) })
+    ] })
+  ] });
+}
+function AirPicture({ bounds, fit, onFit }) {
+  const { air, opacity, trimBars } = useStore();
+  const image = (0, import_react4.useRef)(null);
+  const [retry, setRetry] = (0, import_react4.useState)(0);
+  const [failed, setFailed] = (0, import_react4.useState)(false);
+  (0, import_react4.useEffect)(() => {
+    let active = true;
+    const timer = setInterval(async () => {
+      try {
+        const next = await status();
+        const old = getState().air;
+        if (active && old && (next.sound !== old.sound || next.live !== old.live || next.error !== old.error || next.running !== old.running))
+          setState({ air: next });
+      } catch {
+      }
+    }, 1200);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
+  (0, import_react4.useEffect)(() => {
+    if (!failed) return;
+    const timer = setTimeout(() => {
+      setRetry((n) => n + 1);
+      setFailed(false);
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [failed]);
+  (0, import_react4.useEffect)(() => {
+    const img = image.current;
+    if (img && air?.live && !failed) return watchFit(img, trimBars, onFit);
+    return void 0;
+  }, [air?.url, air?.live, retry, failed, trimBars, onFit]);
+  if (!air) return null;
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: {
+    position: "fixed",
+    left: bounds.x,
+    top: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    zIndex: 2147483600,
+    pointerEvents: "none",
+    background: "#09141f",
+    color: "white",
+    borderRadius: 8,
+    display: "grid",
+    placeItems: "center",
+    overflow: "hidden",
+    opacity,
+    boxShadow: "0 3px 18px #0009"
+  }, children: [
+    air.running && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "img",
+      {
+        ref: image,
+        crossOrigin: "anonymous",
+        src: air.url,
+        onError: () => setFailed(true),
+        style: {
+          position: "absolute",
+          left: "50%",
+          top: "50%",
+          transform: "translate(-50%,-50%)",
+          width: 100 / (1 - 2 * fit.x) + "%",
+          height: 100 / (1 - 2 * fit.y) + "%",
+          maxWidth: "none",
+          maxHeight: "none",
+          objectFit: "fill",
+          visibility: air.live ? "visible" : "hidden"
+        }
+      },
+      retry
+    ),
+    (!air.live || failed) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { position: "relative", textAlign: "center", fontSize: Math.max(11, bounds.width / 22), padding: 8 }, children: air.error || (failed ? "Reconnecting video\u2026" : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+      "Screen Mirroring \u2192 Couch Air",
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("br", {}),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { style: { fontSize: "1.6em", letterSpacing: 3 }, children: air.code })
+    ] })) })
+  ] });
+}
+
 // src/backend.ts
 var attach = callable("attach");
 var detach = callable("detach");
@@ -422,7 +671,7 @@ var jfTogetherUrl = callable("jf_together_url");
 var jfTogether = callable("jf_together");
 
 // src/pip.tsx
-var import_jsx_runtime = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime2 = __toESM(require_jsx_runtime(), 1);
 var isCompositionHook = (fn) => {
   if (typeof fn !== "function") return false;
   const src = fn.toString();
@@ -430,7 +679,7 @@ var isCompositionHook = (fn) => {
 };
 var findCompositionHook = () => {
   try {
-    return (0, import_ui2.findModuleExport)?.(isCompositionHook) ?? (0, import_ui2.findModuleChild)?.((m) => {
+    return (0, import_ui3.findModuleExport)?.(isCompositionHook) ?? (0, import_ui3.findModuleChild)?.((m) => {
       if (typeof m !== "object" || !m) return void 0;
       for (const prop in m) if (isCompositionHook(m[prop])) return m[prop];
     }) ?? null;
@@ -439,10 +688,10 @@ var findCompositionHook = () => {
   }
 };
 var moduleCompositionHook = findCompositionHook();
-var REQUEST_NAME = "CouchPiP";
+var REQUEST_NAME = "CouchAir";
 var compositionStore = () => {
   const stores = [
-    import_ui2.Router.WindowStore?.GamepadUIMainWindowInstance,
+    import_ui3.Router.WindowStore?.GamepadUIMainWindowInstance,
     window.SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance
   ];
   for (const w of stores) {
@@ -454,8 +703,8 @@ var compositionStore = () => {
 };
 var compositionMethod = "not started";
 var OverGame = () => {
-  const [store] = (0, import_react4.useState)(compositionStore);
-  (0, import_react4.useEffect)(() => {
+  const [store] = (0, import_react5.useState)(compositionStore);
+  (0, import_react5.useEffect)(() => {
     if (!store) return;
     compositionMethod = "main window store";
     try {
@@ -508,16 +757,16 @@ var viewFunctions = () => {
 Browser: ${browser ? names(browser).join(", ") : "?"}`;
 };
 var Browser = ({ url, visible, bounds, devicePixels, controlling }) => {
-  const [{ view, browser }] = (0, import_react4.useState)(() => {
-    const root = import_ui2.Router.WindowStore?.GamepadUIMainWindowInstance;
+  const [{ view, browser }] = (0, import_react5.useState)(() => {
+    const root = import_ui3.Router.WindowStore?.GamepadUIMainWindowInstance;
     const view2 = root.CreateBrowserView(VIEW_NAME);
     currentView = view2;
     return { view: view2, browser: view2.GetBrowser() };
   });
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     browser.SetVisible(visible);
   }, [visible]);
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     if (controlling) return;
     const release = () => {
       try {
@@ -529,10 +778,10 @@ var Browser = ({ url, visible, bounds, devicePixels, controlling }) => {
     const timer = setInterval(release, 1e3);
     return () => clearInterval(timer);
   }, [controlling, url, visible]);
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     view.LoadURL(url);
   }, [url]);
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     const scale = devicePixels ? getScreen().dpr : 1;
     const b = {
       x: Math.round(bounds.x * scale),
@@ -543,13 +792,13 @@ var Browser = ({ url, visible, bounds, devicePixels, controlling }) => {
     lastBounds = b;
     browser.SetBounds(b.x, b.y, b.width, b.height);
   }, [bounds.x, bounds.y, bounds.width, bounds.height, devicePixels]);
-  (0, import_react4.useEffect)(() => () => {
+  (0, import_react5.useEffect)(() => () => {
     view.Destroy();
   }, []);
   return null;
 };
 var getObstructions = () => {
-  const trees = (0, import_ui2.getGamepadNavigationTrees)();
+  const trees = (0, import_ui3.getGamepadNavigationTrees)();
   const widthOf = (id) => {
     const win = trees.find((t) => t?.id === id)?.m_Root?.m_element?.ownerDocument?.defaultView;
     return win && !win.document.hidden ? win.outerWidth : 0;
@@ -557,8 +806,8 @@ var getObstructions = () => {
   return { nav: widthOf("MainNavMenuContainer"), qam: widthOf("QuickAccess-NA") };
 };
 var useObstructions = () => {
-  const [state2, setState2] = (0, import_react4.useState)(getObstructions());
-  (0, import_react4.useEffect)(() => {
+  const [state2, setState2] = (0, import_react5.useState)(getObstructions());
+  (0, import_react5.useEffect)(() => {
     const timer = setInterval(() => {
       setState2((cur) => {
         const next = getObstructions();
@@ -569,7 +818,7 @@ var useObstructions = () => {
   }, []);
   return state2;
 };
-var computeBounds = (s, obs) => {
+var computeBounds = (s, obs, ratio) => {
   const screen = getScreen();
   const area = {
     x: obs.nav,
@@ -585,7 +834,15 @@ var computeBounds = (s, obs) => {
   }
   const margin = Math.round(screen.height * (s.viewMode === 1 /* Expand */ ? 0.04 : s.margin));
   const box = { x: area.x + margin, y: area.y + margin, width: area.width - margin * 2, height: area.height - margin * 2 };
-  if (s.viewMode === 1 /* Expand */) return box;
+  if (s.viewMode === 1 /* Expand */) {
+    if (!ratio) return box;
+    const fit = fittedSize(ratio, box.width, box.height);
+    return {
+      ...fit,
+      x: Math.round(box.x + (box.width - fit.width) / 2),
+      y: Math.round(box.y + (box.height - fit.height) / 2)
+    };
+  }
   const full = { x: margin, y: margin, width: screen.width - margin * 2, height: screen.height - margin * 2 };
   let width = Math.round(screen.width * s.size);
   let height = Math.round(width * ASPECT);
@@ -596,6 +853,11 @@ var computeBounds = (s, obs) => {
   if (height > full.height) {
     height = full.height;
     width = Math.round(height / ASPECT);
+  }
+  if (ratio) {
+    const fit = fittedSize(ratio, box.width, box.height, screen.width * s.size);
+    width = fit.width;
+    height = fit.height;
   }
   const [fx, fy] = placeOf(s);
   let x = full.x + fx * Math.max(0, full.width - width);
@@ -610,11 +872,11 @@ var computeBounds = (s, obs) => {
   }
   return { x: Math.round(x), y: Math.round(y), width, height };
 };
-var useAutoAttach = (url, autofill, safe, dark, opacity, volume) => {
-  (0, import_react4.useEffect)(() => {
+var useAutoAttach = (url, autofill, safe, dark, opacity, volume, autoSkip) => {
+  (0, import_react5.useEffect)(() => {
     let cancelled = false;
     (async () => {
-      await setOptions(autofill, safe, dark, opacity, volume);
+      await setOptions(autofill, safe, dark, opacity, volume, autoSkip);
       if (safe && dark === "off" && opacity >= 0.999) return;
       const r = await ensureAttached(url, 20);
       if (!cancelled && !r.ok) console.warn("Couch PiP: couldn't connect to page", r.error);
@@ -622,14 +884,14 @@ var useAutoAttach = (url, autofill, safe, dark, opacity, volume) => {
     return () => {
       cancelled = true;
     };
-  }, [url, autofill, safe, dark, opacity, volume]);
+  }, [url, autofill, safe, dark, opacity, volume, autoSkip]);
 };
 var Pip = () => {
   const s = useStore();
-  useAutoAttach(s.url, s.autofill, s.safe, s.dark, s.opacity, s.volume);
+  useAutoAttach(s.url, s.autofill, s.safe, s.dark, s.opacity, s.volume, s.autoSkip);
   const obs = useObstructions();
   const bounds = computeBounds(s, s.viewMode === 4 /* Remote */ ? { nav: 0, qam: 0 } : obs);
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
     Browser,
     {
       url: s.url,
@@ -641,24 +903,31 @@ var Pip = () => {
   );
 };
 var PipOuter = () => {
-  const { viewMode } = useStore();
+  const { viewMode, air } = useStore();
   if (viewMode === 3 /* Closed */) return null;
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(OverGame, {}),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pip, {})
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(OverGame, {}),
+    air ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Mirror, {}) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Pip, {})
   ] });
 };
+function Mirror() {
+  const s = useStore();
+  const [fit, setFit] = (0, import_react5.useState)(emptyFit);
+  const active = s.air?.live ? fit : emptyFit;
+  const bounds = computeBounds(s, useObstructions(), active.ratio);
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(AirPicture, { bounds, fit: active, onFit: setFit });
+}
 
 // src/settings.tsx
 var import_ui7 = __toESM(require_ui(), 1);
 var import_react9 = __toESM(require_react(), 1);
 
 // src/modals.tsx
-var import_ui3 = __toESM(require_ui(), 1);
-var import_react5 = __toESM(require_react(), 1);
-var import_jsx_runtime2 = __toESM(require_jsx_runtime(), 1);
+var import_ui4 = __toESM(require_ui(), 1);
+var import_react6 = __toESM(require_react(), 1);
+var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
 var useHidePip = () => {
-  (0, import_react5.useEffect)(() => {
+  (0, import_react6.useEffect)(() => {
     setState({ visible: false });
     return () => setState({ visible: true });
   }, []);
@@ -675,10 +944,10 @@ var openUrl = (url) => {
 };
 var AddressModal = ({ closeModal, title, withName }) => {
   useHidePip();
-  const [url, setUrl] = (0, import_react5.useState)(withName ? "" : getState().url);
-  const [name, setName] = (0, import_react5.useState)("");
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
-    import_ui3.ConfirmModal,
+  const [url, setUrl] = (0, import_react6.useState)(withName ? "" : getState().url);
+  const [name, setName] = (0, import_react6.useState)("");
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+    import_ui4.ConfirmModal,
     {
       closeModal,
       strTitle: title,
@@ -693,9 +962,9 @@ var AddressModal = ({ closeModal, title, withName }) => {
         openUrl(full);
       },
       children: [
-        withName && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_ui3.TextField, { label: "Name", placeholder: "My site", value: name, onChange: (e) => setName(e.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-          import_ui3.TextField,
+        withName && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.TextField, { label: "Name", placeholder: "My site", value: name, onChange: (e) => setName(e.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+          import_ui4.TextField,
           {
             label: "Address",
             description: withName ? "A web address, or a home server such as 192.168.1.20:8096" : void 0,
@@ -708,8 +977,8 @@ var AddressModal = ({ closeModal, title, withName }) => {
     }
   );
 };
-var showAddressModal = () => (0, import_ui3.showModal)(/* @__PURE__ */ (0, import_jsx_runtime2.jsx)(AddressModal, { title: "Go to address" }));
-var showAddServerModal = () => (0, import_ui3.showModal)(/* @__PURE__ */ (0, import_jsx_runtime2.jsx)(AddressModal, { title: "Add a site or server", withName: true }));
+var showAddressModal = () => (0, import_ui4.showModal)(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)(AddressModal, { title: "Go to address" }));
+var showAddServerModal = () => (0, import_ui4.showModal)(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)(AddressModal, { title: "Add a site or server", withName: true }));
 var SourcesModal = ({ closeModal }) => {
   useHidePip();
   const { bookmarks, url } = useStore();
@@ -718,11 +987,11 @@ var SourcesModal = ({ closeModal }) => {
     closeModal?.();
   };
   const row = { width: "100%", marginBottom: 8, textAlign: "left" };
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_ui3.ModalRoot, { closeModal, onCancel: closeModal, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { style: { fontSize: 22, fontWeight: 600, marginBottom: 12 }, children: "Watch\u2026" }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_ui3.Focusable, { style: { display: "flex", flexDirection: "column", maxHeight: "60vh", overflowY: "auto" }, children: [
-      bookmarks.map((b) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
-        import_ui3.DialogButton,
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_ui4.ModalRoot, { closeModal, onCancel: closeModal, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { fontSize: 22, fontWeight: 600, marginBottom: 12 }, children: "Watch\u2026" }),
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_ui4.Focusable, { style: { display: "flex", flexDirection: "column", maxHeight: "60vh", overflowY: "auto" }, children: [
+      bookmarks.map((b) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+        import_ui4.DialogButton,
         {
           style: row,
           onClick: () => pick(b.url),
@@ -731,21 +1000,21 @@ var SourcesModal = ({ closeModal }) => {
           children: [
             "\u2605 ",
             b.name,
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { opacity: 0.6, marginLeft: 8, fontSize: "0.8em" }, children: hostOf(b.url) })
+            /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { style: { opacity: 0.6, marginLeft: 8, fontSize: "0.8em" }, children: hostOf(b.url) })
           ]
         },
         b.url
       )),
-      BUILT_IN.map((b) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_ui3.DialogButton, { style: row, onClick: () => pick(b.url), children: [
+      BUILT_IN.map((b) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_ui4.DialogButton, { style: row, onClick: () => pick(b.url), children: [
         b.name,
-        b.note && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { style: { opacity: 0.6, marginLeft: 8, fontSize: "0.8em" }, children: [
+        b.note && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { style: { opacity: 0.6, marginLeft: 8, fontSize: "0.8em" }, children: [
           "(",
           b.note,
           ")"
         ] })
       ] }, b.url)),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-        import_ui3.DialogButton,
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+        import_ui4.DialogButton,
         {
           style: row,
           onClick: () => {
@@ -755,8 +1024,8 @@ var SourcesModal = ({ closeModal }) => {
           children: "+ Add a site\u2026"
         }
       ),
-      !bookmarks.some((b) => b.url === url) && url && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
-        import_ui3.DialogButton,
+      !bookmarks.some((b) => b.url === url) && url && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+        import_ui4.DialogButton,
         {
           style: row,
           onClick: () => setState((s) => ({ bookmarks: [...s.bookmarks, { name: hostOf(s.url), url: s.url }] })),
@@ -768,16 +1037,16 @@ var SourcesModal = ({ closeModal }) => {
         }
       )
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { style: { opacity: 0.6, fontSize: 13, marginTop: 8 }, children: "Press X on a saved item to remove it." })
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { opacity: 0.6, fontSize: 13, marginTop: 8 }, children: "Press X on a saved item to remove it." })
   ] });
 };
-var showSourcesModal = () => (0, import_ui3.showModal)(/* @__PURE__ */ (0, import_jsx_runtime2.jsx)(SourcesModal, {}));
+var showSourcesModal = () => (0, import_ui4.showModal)(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)(SourcesModal, {}));
 var TypeModal = ({ closeModal, onSend }) => {
   useHidePip();
-  const [text, setText] = (0, import_react5.useState)("");
-  const [hidden, setHidden] = (0, import_react5.useState)(false);
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-    import_ui3.ConfirmModal,
+  const [text, setText] = (0, import_react6.useState)("");
+  const [hidden, setHidden] = (0, import_react6.useState)(false);
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+    import_ui4.ConfirmModal,
     {
       closeModal,
       strTitle: "Type into the page",
@@ -788,13 +1057,13 @@ var TypeModal = ({ closeModal, onSend }) => {
         closeModal?.();
       },
       onOK: () => onSend(text, false),
-      children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-        import_ui3.Focusable,
+      children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+        import_ui4.Focusable,
         {
           onSecondaryActionDescription: hidden ? "Show text" : "Hide text",
           onSecondaryButton: () => setHidden(!hidden),
-          children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-            import_ui3.TextField,
+          children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+            import_ui4.TextField,
             {
               focusOnMount: true,
               bIsPassword: hidden,
@@ -808,12 +1077,12 @@ var TypeModal = ({ closeModal, onSend }) => {
     }
   );
 };
-var showTypeModal = (onSend) => (0, import_ui3.showModal)(/* @__PURE__ */ (0, import_jsx_runtime2.jsx)(TypeModal, { onSend }));
+var showTypeModal = (onSend) => (0, import_ui4.showModal)(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)(TypeModal, { onSend }));
 
 // src/jellyfin.tsx
-var import_ui4 = __toESM(require_ui(), 1);
-var import_react6 = __toESM(require_react(), 1);
-var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
+var import_ui5 = __toESM(require_ui(), 1);
+var import_react7 = __toESM(require_react(), 1);
+var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
 var statusCache = null;
 var statusListeners = /* @__PURE__ */ new Set();
 var refreshStatus = async () => {
@@ -823,8 +1092,8 @@ var refreshStatus = async () => {
   return s;
 };
 var useJfStatus = () => {
-  const [s, set] = (0, import_react6.useState)(statusCache);
-  (0, import_react6.useEffect)(() => {
+  const [s, set] = (0, import_react7.useState)(statusCache);
+  (0, import_react7.useEffect)(() => {
     statusListeners.add(set);
     refreshStatus();
     return () => {
@@ -861,13 +1130,13 @@ var playJellyfin = async (itemId, opts = {}) => {
 };
 var SetupModal = ({ closeModal }) => {
   useHidePip();
-  const [server, setServer] = (0, import_react6.useState)(statusCache?.server ?? "");
-  const [user, setUser] = (0, import_react6.useState)(statusCache?.user ?? "");
-  const [pw, setPw] = (0, import_react6.useState)("");
-  const [msg, setMsg] = (0, import_react6.useState)("");
-  const [busy, setBusy] = (0, import_react6.useState)(false);
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
-    import_ui4.ConfirmModal,
+  const [server, setServer] = (0, import_react7.useState)(statusCache?.server ?? "");
+  const [user, setUser] = (0, import_react7.useState)(statusCache?.user ?? "");
+  const [pw, setPw] = (0, import_react7.useState)("");
+  const [msg, setMsg] = (0, import_react7.useState)("");
+  const [busy, setBusy] = (0, import_react7.useState)(false);
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+    import_ui5.ConfirmModal,
     {
       closeModal,
       strTitle: "Set up Jellyfin",
@@ -888,8 +1157,8 @@ var SetupModal = ({ closeModal }) => {
         }
       },
       children: [
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-          import_ui4.TextField,
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+          import_ui5.TextField,
           {
             label: "Server address",
             description: "For example 192.168.1.20:8096",
@@ -898,14 +1167,14 @@ var SetupModal = ({ closeModal }) => {
             onChange: (e) => setServer(e.target.value)
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.TextField, { label: "User name", value: user, onChange: (e) => setUser(e.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.TextField, { label: "Password", bIsPassword: true, value: pw, onChange: (e) => setPw(e.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { fontSize: 13, opacity: 0.75, marginTop: 8 }, children: msg || "Your password isn't saved. Couch PiP keeps only Jellyfin's sign-in key, on this device." })
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.TextField, { label: "User name", value: user, onChange: (e) => setUser(e.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.TextField, { label: "Password", bIsPassword: true, value: pw, onChange: (e) => setPw(e.target.value) }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { fontSize: 13, opacity: 0.75, marginTop: 8 }, children: msg || "Your password isn't saved. Couch PiP keeps only Jellyfin's sign-in key, on this device." })
       ]
     }
   );
 };
-var showJellyfinSetup = () => (0, import_ui4.showModal)(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)(SetupModal, {}));
+var showJellyfinSetup = () => (0, import_ui5.showModal)(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)(SetupModal, {}));
 var HOME = {
   movies: {
     title: "Movies",
@@ -927,8 +1196,8 @@ var HOME = {
 var CONTAINERS = /* @__PURE__ */ new Set(["MusicAlbum", "MusicArtist", "Playlist", "Series", "Season", "BoxSet", "Folder", "CollectionFolder"]);
 var ResumeModal = ({ closeModal, item, context }) => {
   useHidePip();
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-    import_ui4.ConfirmModal,
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+    import_ui5.ConfirmModal,
     {
       closeModal,
       strTitle: item.name,
@@ -946,24 +1215,24 @@ var ResumeModal = ({ closeModal, item, context }) => {
 var BrowserModal = ({ closeModal, section }) => {
   useHidePip();
   const home = HOME[section];
-  const [stack, setStack] = (0, import_react6.useState)([]);
-  const [items, setItems] = (0, import_react6.useState)([]);
-  const [total, setTotal] = (0, import_react6.useState)(0);
-  const [msg, setMsg] = (0, import_react6.useState)("");
-  const [term, setTerm] = (0, import_react6.useState)("");
+  const [stack, setStack] = (0, import_react7.useState)([]);
+  const [items, setItems] = (0, import_react7.useState)([]);
+  const [total, setTotal] = (0, import_react7.useState)(0);
+  const [msg, setMsg] = (0, import_react7.useState)("");
+  const [term, setTerm] = (0, import_react7.useState)("");
   const top = stack[stack.length - 1];
-  const load2 = async (sc, start = 0) => {
+  const load2 = async (sc, start2 = 0) => {
     setMsg("Loading\u2026");
-    const r = await jfBrowse(sc.view, sc.parent ?? "", sc.term ?? "", start);
+    const r = await jfBrowse(sc.view, sc.parent ?? "", sc.term ?? "", start2);
     if (!r.ok) {
       setMsg(r.error ?? "Couldn't load");
       return;
     }
-    setItems((old) => start ? [...old, ...r.items ?? []] : r.items ?? []);
+    setItems((old) => start2 ? [...old, ...r.items ?? []] : r.items ?? []);
     setTotal(r.total ?? 0);
-    setMsg(r.items?.length || start ? "" : "Nothing here yet.");
+    setMsg(r.items?.length || start2 ? "" : "Nothing here yet.");
   };
-  (0, import_react6.useEffect)(() => {
+  (0, import_react7.useEffect)(() => {
     if (top) load2(top);
     else {
       setItems([]);
@@ -985,7 +1254,7 @@ var BrowserModal = ({ closeModal, section }) => {
     const context = top?.view === "children" && top.parent && it.type !== "Movie" ? top.parent : "";
     if ((it.type === "Movie" || it.type === "Episode") && it.resume > 30) {
       closeModal?.();
-      (0, import_ui4.showModal)(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)(ResumeModal, { item: it, context }));
+      (0, import_ui5.showModal)(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)(ResumeModal, { item: it, context }));
       return;
     }
     play(it.id, { context });
@@ -994,34 +1263,34 @@ var BrowserModal = ({ closeModal, section }) => {
   const label = (it) => {
     const extra = it.type === "Episode" && it.played ? " \u2713" : "";
     const resume = it.resume > 30 && it.runtime ? ` \xB7 ${Math.round(it.resume / it.runtime * 100)}% watched` : "";
-    return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { fontSize: 15, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, children: [
+    return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { fontSize: 15, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, children: [
         it.name,
         extra
       ] }),
-      (it.sub || resume) && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { fontSize: 12, opacity: 0.7 }, children: [
+      (it.sub || resume) && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { fontSize: 12, opacity: 0.7 }, children: [
         it.sub,
         resume
       ] })
     ] });
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_ui4.ModalRoot, { closeModal, onCancel: pop, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { fontSize: 22, fontWeight: 600, marginBottom: 12 }, children: top ? top.title : home.title }),
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_ui4.Focusable, { style: { display: "flex", flexDirection: "column", maxHeight: "62vh", overflowY: "auto" }, children: [
-      stack.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.DialogButton, { style: row, onClick: pop, children: "\u2039 Back" }),
-      !top && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
-        home.entries.map((e) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.DialogButton, { style: row, onClick: () => push(e.screen), children: e.label }, e.label)),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", gap: 8, alignItems: "flex-end", marginTop: 6 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { flexGrow: 1 }, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-            import_ui4.TextField,
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_ui5.ModalRoot, { closeModal, onCancel: pop, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { fontSize: 22, fontWeight: 600, marginBottom: 12 }, children: top ? top.title : home.title }),
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_ui5.Focusable, { style: { display: "flex", flexDirection: "column", maxHeight: "62vh", overflowY: "auto" }, children: [
+      stack.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.DialogButton, { style: row, onClick: pop, children: "\u2039 Back" }),
+      !top && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
+        home.entries.map((e) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.DialogButton, { style: row, onClick: () => push(e.screen), children: e.label }, e.label)),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { display: "flex", gap: 8, alignItems: "flex-end", marginTop: 6 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { flexGrow: 1 }, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+            import_ui5.TextField,
             {
               label: "Search",
               value: term,
               onChange: (e) => setTerm(e.target.value)
             }
           ) }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-            import_ui4.DialogButton,
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+            import_ui5.DialogButton,
             {
               style: { width: 110, minWidth: 0 },
               onClick: () => term.trim() && push({ title: `\u201C${term.trim()}\u201D`, view: "search", term }),
@@ -1030,21 +1299,21 @@ var BrowserModal = ({ closeModal, section }) => {
           )
         ] })
       ] }),
-      top?.playable && items.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_ui4.Focusable, { style: { display: "flex", gap: 8, marginBottom: 6 }, "flow-children": "horizontal", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.DialogButton, { style: { flexGrow: 1 }, onClick: () => play(top.playable.id), children: top.playable.label }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.DialogButton, { style: { flexGrow: 1 }, onClick: () => play(top.playable.id, { shuffle: true }), children: "Shuffle" })
+      top?.playable && items.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_ui5.Focusable, { style: { display: "flex", gap: 8, marginBottom: 6 }, "flow-children": "horizontal", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.DialogButton, { style: { flexGrow: 1 }, onClick: () => play(top.playable.id), children: top.playable.label }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.DialogButton, { style: { flexGrow: 1 }, onClick: () => play(top.playable.id, { shuffle: true }), children: "Shuffle" })
       ] }),
-      top && items.map((it) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.DialogButton, { style: row, onClick: () => open(it), children: label(it) }, it.id)),
-      top && items.length < total && !msg && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_ui4.DialogButton, { style: row, onClick: () => load2(top, items.length), children: [
+      top && items.map((it) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.DialogButton, { style: row, onClick: () => open(it), children: label(it) }, it.id)),
+      top && items.length < total && !msg && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_ui5.DialogButton, { style: row, onClick: () => load2(top, items.length), children: [
         "Show more (",
         total - items.length,
         ")"
       ] })
     ] }),
-    msg && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { opacity: 0.7, fontSize: 14, marginTop: 8 }, children: msg })
+    msg && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { opacity: 0.7, fontSize: 14, marginTop: 8 }, children: msg })
   ] });
 };
-var showJellyfinBrowser = (section) => (0, import_ui4.showModal)(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)(BrowserModal, { section }));
+var showJellyfinBrowser = (section) => (0, import_ui5.showModal)(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)(BrowserModal, { section }));
 var isJfPage = (url) => /#couchpip-(music|video)$/.test(url);
 var openTogetherPage = async () => {
   const cur = getState().url;
@@ -1059,10 +1328,10 @@ var openTogetherPage = async () => {
 };
 var TogetherModal = ({ closeModal }) => {
   useHidePip();
-  const [groups, setGroups] = (0, import_react6.useState)([]);
-  const [info, setInfo] = (0, import_react6.useState)(null);
-  const [name, setName] = (0, import_react6.useState)("Movie night");
-  const [msg, setMsg] = (0, import_react6.useState)("Connecting\u2026");
+  const [groups, setGroups] = (0, import_react7.useState)([]);
+  const [info, setInfo] = (0, import_react7.useState)(null);
+  const [name, setName] = (0, import_react7.useState)("Movie night");
+  const [msg, setMsg] = (0, import_react7.useState)("Connecting\u2026");
   const refresh = async () => {
     const i = await jfTogether("info", "", "");
     if (i.ok) setInfo(i.result);
@@ -1072,7 +1341,7 @@ var TogetherModal = ({ closeModal }) => {
       setMsg("");
     } else setMsg(r.error ?? "Couldn't reach the server");
   };
-  (0, import_react6.useEffect)(() => {
+  (0, import_react7.useEffect)(() => {
     let timer = null;
     (async () => {
       const u = await openTogetherPage();
@@ -1101,20 +1370,20 @@ var TogetherModal = ({ closeModal }) => {
   };
   const row = { width: "100%", marginBottom: 6, textAlign: "left", padding: "8px 12px" };
   const inGroup = info?.group;
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_ui4.ModalRoot, { closeModal, onCancel: closeModal, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { fontSize: 22, fontWeight: 600, marginBottom: 6 }, children: "Watch together" }),
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { fontSize: 13, opacity: 0.75, marginBottom: 12 }, children: "Everyone in a group sees the same thing at the same moment, and anyone can pause, skip or pick what's next. Friends join from their own Jellyfin app or website with SyncPlay." }),
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_ui4.Focusable, { style: { display: "flex", flexDirection: "column", maxHeight: "56vh", overflowY: "auto" }, children: [
-      inGroup && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { fontSize: 15, marginBottom: 8 }, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_ui5.ModalRoot, { closeModal, onCancel: closeModal, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { fontSize: 22, fontWeight: 600, marginBottom: 6 }, children: "Watch together" }),
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { fontSize: 13, opacity: 0.75, marginBottom: 12 }, children: "Everyone in a group sees the same thing at the same moment, and anyone can pause, skip or pick what's next. Friends join from their own Jellyfin app or website with SyncPlay." }),
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_ui5.Focusable, { style: { display: "flex", flexDirection: "column", maxHeight: "56vh", overflowY: "auto" }, children: [
+      inGroup && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { fontSize: 15, marginBottom: 8 }, children: [
           "In ",
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("b", { children: inGroup.name }),
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("b", { children: inGroup.name }),
           " with ",
           info.people.join(", ") || "just you",
           info.state ? ` \xB7 ${info.state.toLowerCase()}` : ""
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-          import_ui4.DialogButton,
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+          import_ui5.DialogButton,
           {
             style: row,
             onClick: () => {
@@ -1124,8 +1393,8 @@ var TogetherModal = ({ closeModal }) => {
             children: "Pick a movie for everyone\u2026"
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-          import_ui4.DialogButton,
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+          import_ui5.DialogButton,
           {
             style: row,
             onClick: () => {
@@ -1135,55 +1404,55 @@ var TogetherModal = ({ closeModal }) => {
             children: "Pick a show for everyone\u2026"
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.DialogButton, { style: row, onClick: () => act("leave"), children: "Leave the group" })
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.DialogButton, { style: row, onClick: () => act("leave"), children: "Leave the group" })
       ] }),
-      !inGroup && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
-        groups.map((g) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_ui4.DialogButton, { style: row, onClick: () => act("join", g.id), children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { fontSize: 15, fontWeight: 600 }, children: [
+      !inGroup && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
+        groups.map((g) => /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_ui5.DialogButton, { style: row, onClick: () => act("join", g.id), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { fontSize: 15, fontWeight: 600 }, children: [
             "Join ",
             g.name
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { fontSize: 12, opacity: 0.7 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { fontSize: 12, opacity: 0.7 }, children: [
             g.people.join(", ") || "Nobody yet",
             " \xB7 ",
             g.state.toLowerCase()
           ] })
         ] }, g.id)),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", gap: 8, alignItems: "flex-end", marginTop: 6 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { flexGrow: 1 }, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-            import_ui4.TextField,
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { display: "flex", gap: 8, alignItems: "flex-end", marginTop: 6 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { flexGrow: 1 }, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+            import_ui5.TextField,
             {
               label: "New group name",
               value: name,
               onChange: (e) => setName(e.target.value)
             }
           ) }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.DialogButton, { style: { width: 150, minWidth: 0 }, onClick: () => act("create", name.trim() || "Movie night"), children: "Start group" })
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.DialogButton, { style: { width: 150, minWidth: 0 }, onClick: () => act("create", name.trim() || "Movie night"), children: "Start group" })
         ] })
       ] })
     ] }),
-    (msg || info?.note) && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { opacity: 0.7, fontSize: 14, marginTop: 8 }, children: msg || info?.note })
+    (msg || info?.note) && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { opacity: 0.7, fontSize: 14, marginTop: 8 }, children: msg || info?.note })
   ] });
 };
-var showTogether = () => (0, import_ui4.showModal)(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)(TogetherModal, {}));
+var showTogether = () => (0, import_ui5.showModal)(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)(TogetherModal, {}));
 var nowListeners = /* @__PURE__ */ new Set();
 var NowPlaying = () => {
-  const [now, setNow] = (0, import_react6.useState)(null);
-  (0, import_react6.useEffect)(() => {
-    let stop = false;
+  const [now, setNow] = (0, import_react7.useState)(null);
+  (0, import_react7.useEffect)(() => {
+    let stop2 = false;
     const tick = async () => {
       if (getState().viewMode === 3 /* Closed */ || !/#couchpip-(music|video)$/.test(getState().url)) {
         setNow(null);
         return;
       }
       const r = await jfControl("status");
-      if (!stop) setNow(r.ok && r.result ? r.result : null);
+      if (!stop2) setNow(r.ok && r.result ? r.result : null);
     };
     tick();
     const t = setInterval(tick, 2e3);
     nowListeners.add(tick);
     return () => {
-      stop = true;
+      stop2 = true;
       clearInterval(t);
       nowListeners.delete(tick);
     };
@@ -1198,63 +1467,63 @@ var NowPlaying = () => {
     setNow(r.ok && r.result ? r.result : null);
   };
   const btn = { minWidth: 0, flex: 1, padding: "6px 0", display: "flex", justifyContent: "center" };
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
-    together && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { fontSize: 12, padding: "0 4px", color: "#cba6f7" }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(FaUserFriends, { style: { marginRight: 6 } }),
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
+    together && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { fontSize: 12, padding: "0 4px", color: "#cba6f7" }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(FaUserFriends, { style: { marginRight: 6 } }),
       "Together in ",
       together.group.name,
       ": ",
       together.people.join(", "),
       together.note ? ` \xB7 ${together.note}` : ""
     ] }) }),
-    now.kind && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { fontSize: 13, lineHeight: 1.35, padding: "0 4px" }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, children: now.title }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { opacity: 0.7 }, children: [
+    now.kind && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { fontSize: 13, lineHeight: 1.35, padding: "0 4px" }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, children: now.title }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { opacity: 0.7 }, children: [
         now.sub ? `${now.sub} \xB7 ` : "",
         time(now.pos ?? 0),
         " / ",
         time(now.dur ?? 0),
         (now.count ?? 0) > 1 ? ` \xB7 ${(now.index ?? 0) + 1} of ${now.count}` : ""
       ] }),
-      now.told && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { fontSize: 11, opacity: now.told.endsWith("OK") ? 0.5 : 0.9, color: now.told.endsWith("OK") ? void 0 : "#f38ba8" }, children: [
+      now.told && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { fontSize: 11, opacity: now.told.endsWith("OK") ? 0.5 : 0.9, color: now.told.endsWith("OK") ? void 0 : "#f38ba8" }, children: [
         "Told Jellyfin: ",
         now.told
       ] })
     ] }) }),
-    now.kind && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_ui4.Focusable, { style: { display: "flex", gap: 6 }, "flow-children": "horizontal", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.DialogButton, { style: btn, onClick: () => act("prev"), children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(FaStepBackward, {}) }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.DialogButton, { style: btn, onClick: () => act("toggle"), children: now.playing ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(FaPause, {}) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(FaPlay, {}) }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.DialogButton, { style: btn, onClick: () => act("next"), children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(FaStepForward, {}) }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.DialogButton, { style: btn, onClick: () => act("stop"), children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(FaStop, {}) })
+    now.kind && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_ui5.Focusable, { style: { display: "flex", gap: 6 }, "flow-children": "horizontal", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.DialogButton, { style: btn, onClick: () => act("prev"), children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(FaStepBackward, {}) }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.DialogButton, { style: btn, onClick: () => act("toggle"), children: now.playing ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(FaPause, {}) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(FaPlay, {}) }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.DialogButton, { style: btn, onClick: () => act("next"), children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(FaStepForward, {}) }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.DialogButton, { style: btn, onClick: () => act("stop"), children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(FaStop, {}) })
     ] }) }),
-    now.kind && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_ui4.Focusable, { style: { display: "flex", gap: 6, alignItems: "center" }, "flow-children": "horizontal", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.DialogButton, { style: btn, onClick: () => act("volDown"), children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(FaVolumeDown, {}) }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { flex: 1, textAlign: "center", fontSize: 13, color: (now.volume ?? 100) > 100 ? "#cba6f7" : void 0 }, children: [
+    now.kind && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_ui5.Focusable, { style: { display: "flex", gap: 6, alignItems: "center" }, "flow-children": "horizontal", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.DialogButton, { style: btn, onClick: () => act("volDown"), children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(FaVolumeDown, {}) }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { flex: 1, textAlign: "center", fontSize: 13, color: (now.volume ?? 100) > 100 ? "#cba6f7" : void 0 }, children: [
         now.volume ?? 100,
         "%",
         (now.volume ?? 100) > 100 ? " boost" : ""
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.DialogButton, { style: btn, onClick: () => act("volUp"), children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(FaVolumeUp, {}) })
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.DialogButton, { style: btn, onClick: () => act("volUp"), children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(FaVolumeUp, {}) })
     ] }) }),
-    now.error && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { fontSize: 12, opacity: 0.75, padding: "0 4px" }, children: now.error }) })
+    now.error && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { fontSize: 12, opacity: 0.75, padding: "0 4px" }, children: now.error }) })
   ] });
 };
 var JellyfinSection = () => {
   const st = useJfStatus();
   if (!st) return null;
   if (!st.ready) {
-    return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.PanelSection, { title: "Jellyfin", children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.ButtonItem, { layout: "below", description: "Play your movies and shows in the picture", onClick: showJellyfinSetup, children: "Set up Jellyfin\u2026" }) }) });
+    return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.PanelSection, { title: "Jellyfin", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.ButtonItem, { layout: "below", description: "Play your movies and shows in the picture", onClick: showJellyfinSetup, children: "Set up Jellyfin\u2026" }) }) });
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_ui4.PanelSection, { title: "Jellyfin", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(NowPlaying, {}),
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.ButtonItem, { layout: "below", onClick: () => showJellyfinBrowser("movies"), children: "Movies\u2026" }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.ButtonItem, { layout: "below", onClick: () => showJellyfinBrowser("shows"), children: "TV shows\u2026" }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_ui4.ButtonItem, { layout: "below", description: "Watch in sync with a friend (Jellyfin SyncPlay)", onClick: showTogether, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(FaUserFriends, { style: { marginRight: 8 } }),
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_ui5.PanelSection, { title: "Jellyfin", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(NowPlaying, {}),
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.ButtonItem, { layout: "below", onClick: () => showJellyfinBrowser("movies"), children: "Movies\u2026" }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.ButtonItem, { layout: "below", onClick: () => showJellyfinBrowser("shows"), children: "TV shows\u2026" }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_ui5.ButtonItem, { layout: "below", description: "Watch in sync with a friend (Jellyfin SyncPlay)", onClick: showTogether, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(FaUserFriends, { style: { marginRight: 8 } }),
       "Watch together\u2026"
     ] }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_ui4.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-      import_ui4.ButtonItem,
+    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+      import_ui5.ButtonItem,
       {
         layout: "below",
         description: `${st.user} on ${st.serverName || st.server}`,
@@ -1270,9 +1539,9 @@ var JellyfinSection = () => {
 };
 
 // src/remote.tsx
-var import_ui5 = __toESM(require_ui(), 1);
-var import_react7 = __toESM(require_react(), 1);
-var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
+var import_ui6 = __toESM(require_ui(), 1);
+var import_react8 = __toESM(require_react(), 1);
+var import_jsx_runtime5 = __toESM(require_jsx_runtime(), 1);
 var GUIDE = [
   ["D-pad", "Move highlight"],
   ["A", "Select / click"],
@@ -1330,7 +1599,7 @@ var SRC_LEFT_PAD = 1;
 var SRC_RIGHT_PAD = 2;
 var SRC_RIGHT_STICK = 12;
 var usePadMouse = () => {
-  (0, import_react7.useEffect)(() => {
+  (0, import_react8.useEffect)(() => {
     const acc = { dx: 0, dy: 0, wheel: 0, click: false };
     let right = null;
     let left = null;
@@ -1509,13 +1778,13 @@ var clickAtCursor = () => {
   });
 };
 var PadReadout = () => {
-  const [, tick] = (0, import_react7.useState)(0);
-  (0, import_react7.useEffect)(() => {
+  const [, tick] = (0, import_react8.useState)(0);
+  (0, import_react8.useEffect)(() => {
     const t = setInterval(() => tick((n) => n + 1), 500);
     return () => clearInterval(t);
   }, []);
   const p = padStats;
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { style: { fontSize: 11, opacity: 0.55, marginTop: 4, fontFamily: "monospace", wordBreak: "break-all" }, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { style: { fontSize: 11, opacity: 0.55, marginTop: 4, fontFamily: "monospace", wordBreak: "break-all" }, children: [
     p.hid ? `controller: ${p.hid.devices} dev \xB7 ${p.hid.reports} reports \xB7 ${p.hid.touches} touch \xB7 ${p.hid.sent} sent${p.hid.error ? " \xB7 " + p.hid.error : ""} \xB7 ` : "controller: \u2026 \xB7 ",
     "input: ",
     p.api || "\u2026",
@@ -1541,25 +1810,25 @@ var PadReadout = () => {
   ] });
 };
 var RemoteModal = ({ closeModal }) => {
-  const [status2, setStatus] = (0, import_react7.useState)("Connecting to the page\u2026");
-  const busy = (0, import_react7.useRef)(false);
-  const guideRef = (0, import_react7.useRef)(null);
-  (0, import_react7.useEffect)(() => {
-    const measure = () => {
+  const [status2, setStatus] = (0, import_react8.useState)("Connecting to the page\u2026");
+  const busy = (0, import_react8.useRef)(false);
+  const guideRef = (0, import_react8.useRef)(null);
+  (0, import_react8.useEffect)(() => {
+    const measure2 = () => {
       const top = guideRef.current?.getBoundingClientRect().top;
       if (top && top > 0 && Math.abs(top - (getState().remoteGuideTop ?? 0)) > 2) {
         setState({ remoteGuideTop: Math.round(top) });
       }
     };
-    measure();
-    const t = setInterval(measure, 500);
+    measure2();
+    const t = setInterval(measure2, 500);
     return () => {
       clearInterval(t);
       setState({ remoteGuideTop: null });
     };
   }, []);
   usePadMouse();
-  (0, import_react7.useEffect)(() => {
+  (0, import_react8.useEffect)(() => {
     setState((s) => ({
       previousMode: s.viewMode === 4 /* Remote */ || s.viewMode === 3 /* Closed */ ? 2 /* Picture */ : s.viewMode,
       viewMode: 4 /* Remote */,
@@ -1592,40 +1861,40 @@ var RemoteModal = ({ closeModal }) => {
   });
   const onButtonDown = (e) => {
     switch (e.detail.button) {
-      case import_ui5.GamepadButton.DIR_UP:
+      case import_ui6.GamepadButton.DIR_UP:
         run(() => nav("up"));
         break;
-      case import_ui5.GamepadButton.DIR_DOWN:
+      case import_ui6.GamepadButton.DIR_DOWN:
         run(() => nav("down"));
         break;
-      case import_ui5.GamepadButton.DIR_LEFT:
+      case import_ui6.GamepadButton.DIR_LEFT:
         run(() => nav("left"));
         break;
-      case import_ui5.GamepadButton.DIR_RIGHT:
+      case import_ui6.GamepadButton.DIR_RIGHT:
         run(() => nav("right"));
         break;
-      case import_ui5.GamepadButton.SECONDARY:
+      case import_ui6.GamepadButton.SECONDARY:
         run(() => media("toggle", 0));
         break;
-      case import_ui5.GamepadButton.OPTIONS:
+      case import_ui6.GamepadButton.OPTIONS:
         typeText();
         break;
-      case import_ui5.GamepadButton.BUMPER_LEFT:
+      case import_ui6.GamepadButton.BUMPER_LEFT:
         run(() => media("seek", -10));
         break;
-      case import_ui5.GamepadButton.BUMPER_RIGHT:
+      case import_ui6.GamepadButton.BUMPER_RIGHT:
         run(() => media("seek", 10));
         break;
-      case import_ui5.GamepadButton.TRIGGER_LEFT:
+      case import_ui6.GamepadButton.TRIGGER_LEFT:
         run(() => changeVolume(-0.1));
         break;
-      case import_ui5.GamepadButton.TRIGGER_RIGHT:
+      case import_ui6.GamepadButton.TRIGGER_RIGHT:
         run(() => changeVolume(0.1));
         break;
-      case import_ui5.GamepadButton.SELECT:
+      case import_ui6.GamepadButton.SELECT:
         run(() => back());
         break;
-      case import_ui5.GamepadButton.START:
+      case import_ui6.GamepadButton.START:
         run(() => media("fill", 0));
         break;
       case 22:
@@ -1633,7 +1902,7 @@ var RemoteModal = ({ closeModal }) => {
         clickAtCursor();
         break;
       default:
-        if (e.detail.button > import_ui5.GamepadButton.CANCEL) {
+        if (e.detail.button > import_ui6.GamepadButton.CANCEL) {
           padStats.buttons = [...padStats.buttons.slice(-5), e.detail.button];
         }
         return;
@@ -1643,8 +1912,8 @@ var RemoteModal = ({ closeModal }) => {
     const r = await run(() => click(), (res) => res === "editable" ? "Text box selected" : res);
     if (r?.ok && r.result === "editable") typeText();
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_ui5.ModalRoot, { closeModal, onCancel: closeModal, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
-    import_ui5.Focusable,
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_ui6.ModalRoot, { closeModal, onCancel: closeModal, children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+    import_ui6.Focusable,
     {
       noFocusRing: true,
       onActivate,
@@ -1654,156 +1923,19 @@ var RemoteModal = ({ closeModal }) => {
       onSecondaryActionDescription: "Play / pause",
       onOptionsActionDescription: "Type",
       style: { height: "68vh", display: "flex", flexDirection: "column", justifyContent: "flex-end" },
-      children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { ref: guideRef, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { fontSize: 15, marginBottom: 6, color: "#dcdedf" }, children: status2 }),
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { style: { display: "flex", flexWrap: "wrap", gap: "2px 14px", fontSize: 12, opacity: 0.75 }, children: GUIDE.map(([button, action]) => /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("b", { children: button }),
+      children: /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { ref: guideRef, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { style: { fontSize: 15, marginBottom: 6, color: "#dcdedf" }, children: status2 }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { style: { display: "flex", flexWrap: "wrap", gap: "2px 14px", fontSize: 12, opacity: 0.75 }, children: GUIDE.map(([button, action]) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("b", { children: button }),
           " ",
           action
         ] }, button)) }),
-        getState().showDiagnostics && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(PadReadout, {})
+        getState().showDiagnostics && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(PadReadout, {})
       ] })
     }
   ) });
 };
-var showRemote = () => (0, import_ui5.showModal)(/* @__PURE__ */ (0, import_jsx_runtime4.jsx)(RemoteModal, {}));
-
-// src/forgejo.tsx
-var import_ui6 = __toESM(require_ui(), 1);
-var import_react8 = __toESM(require_react(), 1);
-var import_jsx_runtime5 = __toESM(require_jsx_runtime(), 1);
-var checkCall = callable("forgejo_check");
-var getSettingsCall = callable("forgejo_get_settings");
-var setSettingsCall = callable(
-  "forgejo_set_settings"
-);
-var status = null;
-var checking = false;
-var listeners2 = /* @__PURE__ */ new Set();
-var emit = () => listeners2.forEach((l) => l());
-var useForgejo = () => {
-  const [, force] = (0, import_react8.useState)(0);
-  (0, import_react8.useEffect)(() => {
-    const l = () => force((n) => n + 1);
-    listeners2.add(l);
-    return () => {
-      listeners2.delete(l);
-    };
-  }, []);
-  return { status, checking };
-};
-var checkForgejo = async () => {
-  checking = true;
-  emit();
-  try {
-    status = await checkCall();
-  } catch (e) {
-    status = status ? { ...status, error: String(e) } : null;
-  } finally {
-    checking = false;
-    emit();
-  }
-  return status;
-};
-var isValidUpdate = (u) => !!u && typeof u.version === "string" && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(u.version) && typeof u.zip === "string" && /^https?:\/\//.test(u.zip) && typeof u.sha256 === "string" && /^[0-9a-f]{64}$/.test(u.sha256);
-var installForgejoUpdate = (name, u) => {
-  if (!isValidUpdate(u)) return Promise.reject(new Error("invalid update"));
-  const backend = window.DeckyBackend;
-  return backend.call("utilities/install_plugin", u.zip, name, u.version, u.sha256, 2);
-};
-var inGame = () => {
-  try {
-    return !!import_ui6.Router.MainRunningApp;
-  } catch {
-    return false;
-  }
-};
-var startForgejoChecks = () => {
-  let toasted = "";
-  let prompted = "";
-  const run = async () => {
-    const s = await checkForgejo();
-    const u = s?.update;
-    if (!s || !u) return;
-    if (s.auto && !inGame() && prompted !== u.version) {
-      prompted = u.version;
-      installForgejoUpdate(s.name, u).catch((e) => console.warn(`${s.name}: update failed`, e));
-    } else if (toasted !== u.version) {
-      toasted = u.version;
-      toaster.toast({
-        title: `${s.name} ${u.version} is available`,
-        body: `Open ${s.name} in the Quick Access Menu to update.`
-      });
-    }
-  };
-  const first = setTimeout(run, 2e4);
-  const every = setInterval(run, 3 * 60 * 60 * 1e3);
-  return () => {
-    clearTimeout(first);
-    clearInterval(every);
-  };
-};
-var ServerModal = ({ closeModal, initial }) => {
-  const [url, setUrl] = (0, import_react8.useState)(initial.url);
-  const [owner, setOwner] = (0, import_react8.useState)(initial.owner);
-  const [error, setError] = (0, import_react8.useState)("");
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
-    import_ui6.ConfirmModal,
-    {
-      strTitle: "Forgejo server",
-      strOKButtonText: "Save",
-      onCancel: closeModal,
-      onOK: async () => {
-        const r = await setSettingsCall(url, owner, initial.auto);
-        if (!r.ok) {
-          setError(r.error || "Couldn't save");
-          toaster.toast({ title: "Forgejo server not saved", body: r.error || "Couldn't save" });
-          return;
-        }
-        closeModal?.();
-        checkForgejo();
-      },
-      children: [
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { style: { marginBottom: 8 }, children: "Shared by all your plugins. The repos need to be public on Forgejo." }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_ui6.TextField, { label: "Address", description: "e.g. http://192.168.1.10:3000", value: url, onChange: (e) => setUrl(e.target.value) }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_ui6.TextField, { label: "Owner", description: "Forgejo user or org that holds the plugin repos", value: owner, onChange: (e) => setOwner(e.target.value) }),
-        error && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { style: { color: "#f38ba8", marginTop: 8 }, children: error })
-      ]
-    }
-  );
-};
-var openServerModal = async () => {
-  const initial = await getSettingsCall();
-  (0, import_ui6.showModal)(/* @__PURE__ */ (0, import_jsx_runtime5.jsx)(ServerModal, { initial }));
-};
-var ForgejoUpdatesSection = () => {
-  const { status: s, checking: busy } = useForgejo();
-  (0, import_react8.useEffect)(() => {
-    if (!status) checkForgejo();
-  }, []);
-  const line = busy ? "Checking\u2026" : !s ? "" : s.error ? s.error : s.update ? `${s.update.version} is ready` : s.latest ? "Up to date" : "";
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_ui6.PanelSection, { title: "Updates", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_ui6.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_ui6.Field, { label: `Version ${s?.current ?? ""}`, description: line }) }),
-    s?.update && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_ui6.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_ui6.ButtonItem, { layout: "below", onClick: () => installForgejoUpdate(s.name, s.update), children: [
-      "\u2B06 Update to ",
-      s.update.version
-    ] }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_ui6.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_ui6.ButtonItem, { layout: "below", disabled: busy, onClick: () => checkForgejo(), children: "Check for updates" }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_ui6.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
-      import_ui6.ToggleField,
-      {
-        label: "Update automatically",
-        description: "Opens Decky's install prompt when a new version is found (not during a game)",
-        checked: s?.auto ?? true,
-        onChange: async (v) => {
-          await setSettingsCall(s?.url ?? "", s?.owner ?? "", v);
-          checkForgejo();
-        }
-      }
-    ) }),
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_ui6.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_ui6.ButtonItem, { layout: "below", onClick: openServerModal, children: "Forgejo server\u2026" }) })
-  ] });
-};
+var showRemote = () => (0, import_ui6.showModal)(/* @__PURE__ */ (0, import_jsx_runtime5.jsx)(RemoteModal, {}));
 
 // src/settings.tsx
 var import_jsx_runtime6 = __toESM(require_jsx_runtime(), 1);
@@ -1859,6 +1991,12 @@ var PositionGrid = () => {
 };
 var iconButton = { minWidth: 0, padding: "10px 0", flex: 1, display: "flex", justifyContent: "center" };
 var MediaRow = () => {
+  const s = useStore();
+  let youtube = false;
+  try {
+    youtube = ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"].includes(new URL(s.url).hostname);
+  } catch {
+  }
   const [msg, setMsg] = (0, import_react9.useState)("");
   const act = async (action, amount = 0) => {
     const r = await withPage(
@@ -1876,6 +2014,18 @@ var MediaRow = () => {
       /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_ui7.DialogButton, { style: iconButton, onClick: () => act("volume", 0.1), children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(FaVolumeUp, {}) }),
       /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_ui7.DialogButton, { style: iconButton, onClick: () => act("fill"), children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(FaExpand, {}) })
     ] }) }),
+    youtube && /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_ui7.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_ui7.ButtonItem, { layout: "below", onClick: () => act("skip_youtube"), children: "Skip ad" }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_ui7.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+        import_ui7.ToggleField,
+        {
+          label: "Auto-skip YouTube ads",
+          description: s.safe ? "Paused in Safe mode" : "Press Skip as soon as YouTube makes it available.",
+          checked: s.autoSkip,
+          onChange: (value) => setState({ autoSkip: value })
+        }
+      ) })
+    ] }),
     msg && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_ui7.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { style: { fontSize: 12, opacity: 0.7, padding: "0 4px" }, children: msg }) })
   ] });
 };
@@ -2023,8 +2173,13 @@ var Settings = () => {
   (0, import_react9.useEffect)(() => {
     setState({ visible: true });
   }, []);
+  if (s.air) return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(AirPanel, {}),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Layout, {})
+  ] });
   if (!open) {
     return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(AirPanel, {}),
       /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_ui7.PanelSection, { children: [
         /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_ui7.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_ui7.ButtonItem, { layout: "below", onClick: () => setState({ viewMode: 2 /* Picture */, visible: true }), children: [
           /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(FaTv, { style: { marginRight: 8 } }),
@@ -2033,11 +2188,9 @@ var Settings = () => {
         ] }) }),
         /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_ui7.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_ui7.ButtonItem, { layout: "below", onClick: showSourcesModal, children: "Choose what to watch\u2026" }) })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(JellyfinSection, {}),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(ForgejoUpdatesSection, {})
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(JellyfinSection, {})
     ] });
   }
-  const marginIndex = nearestIndex(MARGINS, s.margin);
   return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_ui7.PanelSection, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_ui7.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_ui7.ButtonItem, { layout: "below", onClick: showRemote, children: [
@@ -2116,13 +2269,30 @@ var Settings = () => {
         }
       ) })
     ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Layout, {}),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_ui7.PanelSection, { children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_ui7.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+      import_ui7.ToggleField,
+      {
+        label: "Show diagnostics",
+        checked: s.showDiagnostics,
+        onChange: (v) => setState({ showDiagnostics: v })
+      }
+    ) }) }),
+    s.showDiagnostics && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Diagnostics, {})
+  ] });
+};
+function Layout() {
+  const s = useStore();
+  const marginIndex = nearestIndex(MARGINS, s.margin);
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+    "            ",
     s.viewMode === 2 /* Picture */ && /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_ui7.PanelSection, { title: "Picture", children: [
       /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_ui7.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(PositionGrid, {}) }),
       /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_ui7.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
         import_ui7.SliderField,
         {
           label: "Size",
-          description: "Width of the picture as a share of the screen",
+          description: s.air ? "Longer edge as a share of screen width" : "Width of the picture as a share of the screen",
           value: Math.round(s.size * 100),
           min: 10,
           max: 80,
@@ -2175,34 +2345,23 @@ var Settings = () => {
           onChange: (v) => setState({ posY: v / 100, posX: placeOf(getState())[0] })
         }
       ) })
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_ui7.PanelSection, { children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_ui7.PanelSectionRow, { children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-      import_ui7.ToggleField,
-      {
-        label: "Show diagnostics",
-        checked: s.showDiagnostics,
-        onChange: (v) => setState({ showDiagnostics: v })
-      }
-    ) }) }),
-    s.showDiagnostics && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Diagnostics, {}),
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(ForgejoUpdatesSection, {})
+    ] })
   ] });
-};
+}
 
 // src/index.tsx
 var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
 var index_default = definePlugin(() => {
   setState({ viewMode: 3 /* Closed */, visible: true });
-  routerHook.addGlobalComponent("CouchPiP", PipOuter);
-  const stopUpdates = startForgejoChecks();
+  routerHook.addGlobalComponent("CouchAir", PipOuter);
   return {
     name: PLUGIN_NAME,
     titleView: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: import_ui8.staticClasses.Title, children: PLUGIN_NAME }),
     icon: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(FaTv, {}),
     content: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Settings, {}),
     onDismount() {
-      routerHook.removeGlobalComponent("CouchPiP");
-      stopUpdates();
+      routerHook.removeGlobalComponent("CouchAir");
+      void stopAir();
     }
   };
 });

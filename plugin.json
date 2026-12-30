@@ -1,11 +1,16 @@
 {
-  "name": "Couch PiP",
-  "author": "CaraJean206 (based on Picture in Picture by Ross Squires)",
+  "name": "Couch Air",
+  "author": "Couch Air contributors (fork of CaraJean206 / Ross Squires)",
   "flags": [],
   "api_version": 1,
   "publish": {
-    "tags": ["web", "video", "pip", "movies", "tv"],
-    "description": "Picture-in-picture video over your games, sized for TVs, with a controller remote for signing in and browsing.",
-    "image": "https://raw.githubusercontent.com/CaraJean206/couch-pip/main/assets/banner.png"
+    "tags": [
+      "web",
+      "video",
+      "pip",
+      "movies",
+      "tv"
+    ],
+    "description": "iPhone Screen Mirroring and web video over SteamOS games. Requires UxPlay or the included receiver setup."
   }
 }

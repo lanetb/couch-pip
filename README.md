@@ -1,248 +1,78 @@
-# Couch PiP
+# Couch Air 0.1.4 • SteamOS test build
 
-![Couch PiP](assets/banner.png)
+Mirror your iPhone in a resizable window over SteamOS games using Control Center. Couch Air is a Decky Loader plugin with automatic rotation, audio playback, YouTube controls and Jellyfin support. No iOS app is needed.
 
-[![Coded with Claude](https://img.shields.io/badge/coded%20with-Claude-D97757)](#coded-with-claude)
-[![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue)](LICENSE)
+**[Download the Decky installer](./Couch-Air-0.1.4.zip)** · [First use](#first-use) · [Troubleshooting](#troubleshooting)
 
-Watch YouTube or other websites in a small window over your game in SteamOS
-Game Mode, and control it with your controller. Made for
-playing on a TV with a Steam Machine, and works on a Steam Deck too.
+Use the installer linked above for Decky. GitHub's **Code → Download ZIP** packages the entire development repository.
 
-Couch PiP is a [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader)
-plugin. It started as a fork of
-[Picture in Picture](https://github.com/rossimo/decky-pip) by Ross Squires;
-see [Credits](#credits).
+Based on [Couch PiP 0.9.4 by CaraJean206](https://github.com/CaraJean206/couch-pip/tree/cc54e31bcc56d8db6e70cbc1438c120a86833d9f), which derives from Ross Squires' Picture in Picture. Couch Air uses separate settings and disables upstream updates. Disable other PiP plugins while testing.
 
-## Features
+## YouTube controls in 0.1.4
 
-- **Picture-in-picture over games.** The video stays on top of your game while
-  the controller keeps working in the game.
-- **Sized for TVs.** Works at 1080p, 1440p and 4K. Nine positions (corners,
-  side middles, center), left/right and up/down sliders that reach every edge,
-  and a size slider from 10% to 80%
-  of the screen.
-- **Controller remote.** Move a highlight around any website with the D-pad to
-  sign in, search and pick videos. Type with the on-screen keyboard.
-- **Trackpads.** In the remote, the right trackpad (or right stick) is a mouse,
-  clicking it clicks, and the left trackpad scrolls. On the Steam Controller
-  (2026) the trackpads are read directly from the controller.
-- **Fills the window.** No scrollbars, and once a video has been playing for a
-  few seconds the player fills the whole picture. The sites' own fullscreen
-  buttons do the same.
-- **Playback buttons** in the Quick Access Menu: back / ahead 10 seconds,
-  play / pause, volume, fill window.
-- **Saved sites.** YouTube is built in, and you can save any other site or
-  home media server.
-- **Dark mode and transparency.** Sites with a dark theme use it, or force
-  dark on every site. A transparency slider lets your game show through.
-- **Jellyfin built in.** Sign in once, then pick movies and TV shows in the
-  panel. They play as normal video, resume where you stopped, and Jellyfin
-  remembers what you watched. Volume goes up to 300% for quiet movies. For
-  music, use the sister plugin Couch Tunes.
-- **Watch together.** Start or join a Jellyfin SyncPlay group and watch in
-  sync with a friend on their own Jellyfin app. Either of you can pause, skip
-  or pick what's next.
-- **Updates itself.** Checks a Forgejo server (set under **Updates**) for
-  new versions and installs them through Decky's normal install prompt.
+Close the picture or stop the receiver before installing the ZIP through Decky. No receiver rebuild is needed. Open the built-in YouTube source, then open Couch Air in Quick Access. Under playback controls choose Skip ad or enable Auto-skip YouTube ads. The toggle defaults to off and is saved locally. It keeps working with Quick Access closed. Safe mode pauses automatic skipping.
 
-## Install
+Both controls press an available YouTube Skip button. They leave countdowns and unskippable ads alone. They cannot control YouTube on a mirrored iPhone. YouTube layout changes may affect detection. The included test_skip.py exercises the page helper using simulated buttons in Chromium. Live YouTube and SteamOS have not been verified.
 
-1. Install [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader).
-2. If the original "Picture in Picture" plugin is installed, uninstall it first.
-3. In Decky's settings, turn on **Developer mode**.
-4. In the **Developer** tab, choose **Install plugin from URL** and enter:
+## Mirror sizing
 
-   ```
-   https://raw.githubusercontent.com/CaraJean206/couch-pip/main/couch-pip.zip
-   ```
+Stop the receiver, install this ZIP in Decky and restart mirroring. No setup script or receiver rebuild is needed. The window follows the mirrored image as you rotate in apps that support landscape. Turn off iPhone Portrait Orientation Lock if needed. Size sets the longer edge relative to screen width. Expand fits the image inside the available area. Web pictures retain the original layout.
 
-After that, the **Updates** section at the bottom of the panel checks a
-Forgejo server for new versions (the newest release with a zip, or
-`release/couch-pip.zip` on the main branch). Set its address and owner under
-**Forgejo server…**; the setting is shared by every plugin that uses the same
-updater. With **Update automatically** on, Decky's install prompt opens by
-itself when a new version is found (never during a game); otherwise you get a
-notification and an **Update** button.
+Trim black bars is enabled by default. It scans a low-resolution sample in memory every 180 ms and checks for centered black borders. It leaves the last size in place during fades. If a dark app gets cropped, switch off Trim black bars in the active panel. The window will still track actual changes in the transmitted frame dimensions. A fixed-size stream with baked-in bars needs trimming enabled to follow the active image.
 
-## Please read: sign-ins and paid services
+The test_fit.py check uses Pillow, Playwright, Chromium and the project build tools. It sends simulated portrait and landscape images in one MJPEG session with and without embedded bars.
 
-Couch PiP shows websites in Steam's built-in browser. That browser runs on
-SteamOS, which is Linux, and many sites don't expect it. Before you rely on it:
+## Audio settings
 
-**Signing in**
+Stop the receiver and install the new ZIP in Decky. Keep your existing receiver image. Leave Play iPhone audio on and Direct audio off. Start mirroring and play an unmuted video in Photos. Check the audio status in the Decky panel.
 
-- You sign in on the websites themselves. Couch PiP never stores or logs your
-  passwords. Text you type with the remote goes straight into the page.
-- **"Continue with Google / Apple / Facebook" buttons** (third-party sign-in)
-  often open a separate pop-up window. Steam's browser may not handle these in
-  Game Mode, and there are reports of Steam crashing and restarting when one
-  opens. **Sign in with an email and password instead whenever the site lets
-  you.**
-- Passkeys and USB security keys can't be used inside the picture (see
-  [Known limits](#known-limits)).
-- Use at your own risk. If a sign-in misbehaves, leave the picture, restart
-  Steam if needed, and use the site on another device.
+- SteamOS • audio signal means nonzero samples reached the host player. Check SteamOS output selection and volume if silent.
+- Waiting for iPhone audio means no recent samples. Check playback on the phone. Silent stream means the samples contain only zeros.
+- Playback failed means the host player could not take the stream. Stop, enable Direct audio and start again to use the original receiver path.
+- Direct receiver audio uses the previous PulseAudio socket route. This is also the fallback if neither pacat nor pw-cat is on the host PATH.
 
-**Paid streaming services**
+The new route sends 48 kHz stereo PCM over loopback to pacat or pw-cat. No receiver image changes are needed. The test_audio.py test uses GStreamer, an isolated PulseAudio server and a virtual output to check for nonzero audio. Physical hardware and the pw-cat fallback have not been tested.
 
-- Most paid services (for example Netflix, HBO Max, Paramount+, Philo, Disney+
-  or Prime Video) use copy protection (DRM) and officially support only
-  Windows, macOS and ChromeOS. On SteamOS they may refuse to play, show a
-  browser error, or play at lower quality. Peacock blocks Linux outright.
-- Couch PiP doesn't get around copy protection, region checks or paywalls, and
-  isn't affiliated with any streaming service. Use them under their own terms.
-- To find out whether Steam's browser can play protected video at all, use
-  **Check video protection (DRM)** in [Diagnostics](#diagnostics).
+## First use
 
-## Using it
+1. In SteamOS Desktop Mode, save Couch-Air-0.1.4.zip in Downloads. Open Konsole and run the two lines below. Keep the ZIP for Decky.
+2. Run as the same Steam user Decky uses, without sudo. The script downloads pinned UxPlay 1.74 source, checks its SHA-256 and uses rootless Podman to build a local Debian image with GStreamer. Allow several minutes and a few GB of free space for image layers. It does not change SteamOS's read-only system partition.
+3. In Gaming Mode open Decky settings, enable Developer Mode, then choose Developer → Install Plugin from ZIP File and select the original ZIP.
+4. Close any open web picture. Open Decky → Couch Air → Mirror iPhone. On iPhone open Control Center → Screen Mirroring → Couch Air. Enter the six digits shown on the TV if prompted. Start with Photos or the Home Screen. For a large image rotate the phone to landscape if the app supports it.
+5. In Couch Air choose a position, size, opacity or Expand. Close Quick Access to play. Use **Stop receiver** when done, even if you already stopped mirroring on the phone. This ends discovery, removes the overlay and discards the password. A new password is generated on the next start.
 
-Open the Quick Access Menu (the `···` button), go to the Decky tab and choose
-**Couch PiP**.
-
-- **Choose what to watch / Change…** picks a site. Save another site or a home
-  media server with **+ Add a site…**, for example `192.168.1.20:8096`.
-- **Control page with controller** opens the remote.
-- The **Picture** section sets position, size, edge spacing and fine tuning.
-
-When you close the Quick Access Menu, the picture stays on top of your game
-and the controller goes back to the game.
-
-### Remote controls
-
-| Button | Action |
-| --- | --- |
-| D-pad | Move the highlight |
-| A | Click what's highlighted (text boxes open the keyboard) |
-| B | Leave the remote |
-| X | Play / pause |
-| Y | Type text |
-| L1 / R1 | Back / ahead 10 seconds |
-| L2 / R2 | Volume down / up |
-| View | Browser back |
-| Menu | Fill window / full page |
-| Right trackpad or right stick | Move the mouse cursor |
-| Right trackpad click | Click under the cursor |
-| Left trackpad | Scroll |
-
-## Diagnostics
-
-If something doesn't work, turn on **Show diagnostics** at the bottom of the
-Couch PiP panel. A **Diagnostics** section appears with these tools. Results
-only show on your screen; nothing is sent anywhere.
-
-| Tool | What it does | Use it when |
-| --- | --- | --- |
-| **Screen / PiP bounds** (top lines) | Shows the screen size Steam reports and where the picture is placed. | The picture is the wrong size or in the wrong place. |
-| **Use device pixels** | Switches how the picture's size is measured. | The picture is clearly too small, too big, or offset. |
-| **List browser pages** | Lists the web pages Steam has open, marking the one the remote controls. | The remote says it can't connect to the page. |
-| **Check video fill** | Shows the videos the plugin found and whether it filled the window. | A video doesn't fill the picture, or the picture goes blank. |
-| **Snapshot page** | Shows a picture of what the browser itself is drawing. | The picture is black or white: if the snapshot looks right, the problem is Steam's display, not the page. |
-| **Check video protection (DRM)** | Says whether Steam's browser can play copy-protected video (Widevine), which paid services need. | A paid streaming service won't play. |
-| **Browser view functions** | Lists what Steam's browser view supports. | Helping investigate features like transparency. |
-| **Steam input functions** | Lists the controller functions Steam offers plugins. | The trackpads don't respond. |
-| **Controller devices** | Lists the controllers SteamOS sees and whether the plugin can read them. | The trackpads don't respond. |
-| **Safe mode** | Turns off every change the plugin makes to web pages (scrollbar hiding, fill, cursor) and reloads the page. | A site behaves strangely, to check whether Couch PiP is the cause. |
-
-With diagnostics on, the remote also shows a small live line of the controller
-input it receives, which shows whether trackpad movement is arriving.
-
-When reporting a problem, a photo of the relevant diagnostics result helps a
-lot. Please [open an issue](https://github.com/CaraJean206/couch-pip/issues).
-
-## Known limits
-
-- It relies on undocumented parts of the Steam client, so a Steam update can
-  break it.
-- Passkeys and USB security keys can't be used to sign in to Google inside the
-  picture, because their pop-up belongs to the browser and the remote can't
-  reach it. Google offers your other sign-in methods instead (phone prompt,
-  authenticator app or backup codes).
-- It uses Steam's built-in browser. Other browsers such as Brave can't be used
-  for the picture, because only Steam's own browser can be shown over a game
-  this way.
-- Paid streaming services may not play; see
-  [sign-ins and paid services](#please-read-sign-ins-and-paid-services).
-- Third-party sign-in pop-ups ("Continue with Google / Apple / Facebook") may
-  crash Steam in Game Mode; sign in with an email and password instead.
-- Direct trackpad reading supports the Steam Controller (2026). Other
-  controllers use Steam's own input, which may not report trackpad movement on
-  newer Steam builds.
-
-## Security
-
-Couch PiP runs as your normal user (no root), uses only Python's standard
-library, never runs downloaded code, and only accepts updates for Couch PiP
-from the Forgejo server you set, pinned to an exact commit with a checked
-fingerprint. The build is
-reproducible and checked automatically. See [SECURITY.md](SECURITY.md) for
-exactly what it accesses and how to verify it.
-
-## Responsible use
-
-Couch PiP is a browser window. It doesn't download videos, bypass DRM, block
-ads or get around paywalls. Use streaming services under their own terms.
-
-## How it works
-
-- The picture is one of Steam's own built-in browser views, kept on screen
-  above the game using the same layer Steam uses for notification pop-ups
-  (`src/pip.tsx`).
-- The remote controls that page through Steam's local DevTools port (the same
-  one Decky uses), sending real clicks, key presses and typed text. A small
-  helper script in the page hides scrollbars, fills the window and draws the
-  trackpad cursor (`main.py`).
-- On the Steam Controller (2026), the trackpads are read from the controller's
-  HID reports while the remote is open, using the report layout documented in
-  SDL (`main.py`, `PadReader`).
-- No root access and no extra Python packages are needed.
-- Couch PiP isn't in the Decky plugin store: the store doesn't accept
-  AI-written code, and this plugin was written with Claude. It installs through
-  Decky's developer mode instead.
-
-More detail is in [How it was made](docs/how-it-was-made.md), and every
-version is described in the [Changelog](CHANGELOG.md).
-
-## Building
-
-```sh
-pnpm i            # or have esbuild and react-icons available
-node build.mjs    # writes dist/index.js
-python3 package.py
+```bash
+cd ~/Downloads
+unzip -p Couch-Air-0.1.4.zip couch-air/setup-receiver.sh > setup-receiver.sh && bash setup-receiver.sh
 ```
 
-Release steps are at the top of `package.py`. It builds `couch-pip.zip` and
-writes `version.json` (read by versions before 0.9.0). From 0.9.0 the update
-check reads `package.json` and `release/couch-pip.zip` from Forgejo.
+## Troubleshooting
 
-## Credits
+- Use the same trusted LAN for both devices. Start with both on the main network, not a guest or isolated IoT network. Discovery needs multicast DNS (UDP 5353). AirPlay also negotiates local TCP and UDP connections. No internet port forwarding is required.
+- If the receiver exits, try turning off iPhone audio before starting. The Podman route shares the host network and optionally mounts the user's PulseAudio socket for PipeWire audio. The video relay listens only on loopback. The receiver password is visible to viewers and may be visible to local processes. Avoid displaying sensitive notifications while mirroring.
+- Missing Podman or incompatible user namespaces can prevent setup. An alternative on a Linux system you manage is a native UxPlay 1.74 on Decky's PATH with internal mDNS or working Avahi, plus GStreamer base, good, bad, libav, JPEG, TCP and PulseAudio plugins. A native executable takes priority over Podman. Avoid custom ~/.uxplayrc overrides. The setup script skips the build if it detects native UxPlay.
+- Check the local build with `podman run --rm localhost/couch-air:1 -h`. If Decky crashes, check `podman ps` for a leftover couch-air container and stop it with `podman stop NAME` using its actual name. Uninstall through Decky after stopping the receiver. Remove the local image with `podman rmi localhost/couch-air:1`. Build caches may remain.
+- Protected video may appear black or play only audio. This is screen mirroring, not an in-app streaming target for DRM services. A 1280×720, 30 fps stream is requested. Actual resolution, frame rate and latency depend on the phone, network and CPU. The software decoder and JPEG conversion add CPU overhead. Audio is handled separately and may drift. The last frame may remain until the receiver stops.
+- If the picture only appears with Steam menus open, check the upstream composition diagnostics in web mode. Steam client changes may affect the overlay. If video stays blank even in Photos, record any error from the panel and the SteamOS and Decky versions.
 
-- **[Picture in Picture](https://github.com/rossimo/decky-pip) by Ross
-  Squires**, the original plugin this project is forked from. The core idea of
-  showing a Steam browser view over a running game comes from it. Thank you!
-- **[Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) and the
-  [plugin template](https://github.com/SteamDeckHomebrew/decky-plugin-template)**
-  by Steam Deck Homebrew.
-- **[SDL](https://github.com/libsdl-org/SDL)**, whose Steam Controller driver
-  documents the trackpad report format.
-- **[react-icons](https://github.com/react-icons/react-icons)** and
-  **[Font Awesome Free](https://fontawesome.com/)** icons (CC BY 4.0).
+## Implementation and verification
 
-Full notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The plugin hosts an image in the Steam UI using Couch PiP's composition request and placement calculations. UxPlay sends JPEG frames through a local TCP connection. Python serves the latest frame as a token-protected multipart image. Only the receiver advertises on the LAN. No cloud relay or recording is used.
 
-## Coded with Claude
+The ZIP includes frontend source, compiled frontend and Python backend. Inside the extracted couch-air folder use `npm ci`, `npm run check` and `npm run build` to rebuild. The optional Linux integration test uses Python Playwright, Chromium (or CHROMIUM environment variable) and GStreamer with videotestsrc, jpegenc and tcpclientsink. Run `python test_video.py`. It substitutes a timer for the receiver process and tests moving frames in Chromium, token rejection and cleanup. Real UxPlay initialized video and server sockets in a separate Linux check. This environment has only loopback so multicast discovery failed. Podman setup, actual iPhone pairing, audio and SteamOS Game Mode require hardware validation.
 
-This plugin was coded with [Claude](https://claude.ai), Anthropic's AI
-assistant. The project owner described what they wanted, tested every version
-on a real Steam Machine and reported back what happened. Claude wrote the
-code, the tests and this documentation. Commits made by Claude are marked
-with a `Co-Authored-By: Claude` line.
+Original source https://github.com/CaraJean206/couch-pip • BSD-3-Clause, see LICENSE and THIRD_PARTY_NOTICES.md.
+External receiver https://github.com/FDH2/UxPlay • GPL-3.0, built separately by the setup script. No receiver binary is included.
 
-## License
+## Development
 
-BSD 3-Clause License, the same license as the original project. See
-[LICENSE](LICENSE), which keeps the original copyright notices.
+Use Node.js 22 or newer and Python 3.11 or newer. Build and package from the repository root.
 
-Steam, Steam Deck, Steam Machine and Steam Controller are trademarks of Valve
-Corporation. Other product names are trademarks of their owners. Couch PiP is
-not affiliated with or endorsed by Valve or any streaming service.
+```bash
+npm ci
+npm run check
+npm run build
+python3 package_plugin.py
+```
+
+Run `python3 test_startup.py` for receiver lifecycle tests. The optional Chromium tests in `test_skip.py`, `test_fit.py` and `test_video.py` use Python Playwright and a Chromium executable. The rotation test also uses Pillow. Video and audio tests require GStreamer. The audio test additionally uses PulseAudio and pacat. Each file is a standalone script.

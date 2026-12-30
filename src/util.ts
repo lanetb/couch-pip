@@ -1,6 +1,6 @@
 import { Router } from "@decky/ui";
 
-export const PLUGIN_NAME = "Couch PiP";
+export const PLUGIN_NAME = "Couch Air";
 
 export enum ViewMode {
     Expand = 1,

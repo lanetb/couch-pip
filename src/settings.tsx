@@ -7,7 +7,7 @@ import { showAddressModal, showSourcesModal } from "./modals";
 import { compositionMethod, lastBounds, viewFunctions } from "./pip";
 import { JellyfinSection } from "./jellyfin";
 import { findSteamInput, showRemote } from "./remote";
-import { ForgejoUpdatesSection } from "./forgejo";
+import { AirPanel } from "./air";
 import { getState, setState, useStore } from "./store";
 import { MARGINS, POSITION_LABELS, POSITION_XY, Position, ViewMode, getScreen, hostOf, placeOf, spotAt } from "./util";
 
@@ -70,6 +70,11 @@ const PositionGrid = () => {
 const iconButton = { minWidth: 0, padding: "10px 0", flex: 1, display: "flex", justifyContent: "center" };
 
 const MediaRow = () => {
+    const s = useStore();
+    let youtube = false;
+    try {
+        youtube = ["youtube.com","www.youtube.com","m.youtube.com","youtu.be"].includes(new URL(s.url).hostname);
+    } catch { /* Other sources keep the regular media controls. */ }
     const [msg, setMsg] = useState("");
     const act = async (action: string, amount = 0) => {
         const r = await backend.withPage(getState().url, () =>
@@ -89,6 +94,16 @@ const MediaRow = () => {
                     <DialogButton style={iconButton} onClick={() => act("fill")}><FaExpand /></DialogButton>
                 </Focusable>
             </PanelSectionRow>
+            {youtube && <>
+                <PanelSectionRow>
+                    <ButtonItem layout="below" onClick={() => act("skip_youtube")}>Skip ad</ButtonItem>
+                </PanelSectionRow>
+                <PanelSectionRow>
+                    <ToggleField label="Auto-skip YouTube ads"
+                        description={s.safe ? "Paused in Safe mode" : "Press Skip as soon as YouTube makes it available."}
+                        checked={s.autoSkip} onChange={(value:boolean) => setState({autoSkip:value})}/>
+                </PanelSectionRow>
+            </>}
             {msg && (
                 <PanelSectionRow>
                     <div style={{ fontSize: 12, opacity: 0.7, padding: "0 4px" }}>{msg}</div>
@@ -252,9 +267,11 @@ export const Settings = () => {
         setState({ visible: true });
     }, []);
 
+    if (s.air) return <><AirPanel /><Layout /></>;
     if (!open) {
         return (
             <>
+            <AirPanel />
             <PanelSection>
                 <PanelSectionRow>
                     <ButtonItem layout="below" onClick={() => setState({ viewMode: ViewMode.Picture, visible: true })}>
@@ -269,12 +286,12 @@ export const Settings = () => {
                 </PanelSectionRow>
             </PanelSection>
             <JellyfinSection />
-            <ForgejoUpdatesSection />
+            
             </>
         );
     }
 
-        const marginIndex = nearestIndex(MARGINS, s.margin);
+
 
     return (
         <>
@@ -363,7 +380,27 @@ export const Settings = () => {
                 </PanelSectionRow>
             </PanelSection>
 
-            {s.viewMode === ViewMode.Picture && (
+            <Layout />
+            <PanelSection>
+                <PanelSectionRow>
+                    <ToggleField
+                        label="Show diagnostics"
+                        checked={s.showDiagnostics}
+                        onChange={(v: boolean) => setState({ showDiagnostics: v })}
+                    />
+                </PanelSectionRow>
+            </PanelSection>
+
+            {s.showDiagnostics && <Diagnostics />}
+            
+        </>
+    );
+};
+
+function Layout() {
+    const s = useStore();
+    const marginIndex = nearestIndex(MARGINS, s.margin);
+    return <>            {s.viewMode === ViewMode.Picture && (
                 <PanelSection title="Picture">
                     <PanelSectionRow>
                         <PositionGrid />
@@ -371,7 +408,7 @@ export const Settings = () => {
                     <PanelSectionRow>
                         <SliderField
                             label="Size"
-                            description="Width of the picture as a share of the screen"
+                            description={s.air ? "Longer edge as a share of screen width" : "Width of the picture as a share of the screen"}
                             value={Math.round(s.size * 100)}
                             min={10}
                             max={80}
@@ -424,18 +461,5 @@ export const Settings = () => {
                 </PanelSection>
             )}
 
-            <PanelSection>
-                <PanelSectionRow>
-                    <ToggleField
-                        label="Show diagnostics"
-                        checked={s.showDiagnostics}
-                        onChange={(v: boolean) => setState({ showDiagnostics: v })}
-                    />
-                </PanelSectionRow>
-            </PanelSection>
-
-            {s.showDiagnostics && <Diagnostics />}
-            <ForgejoUpdatesSection />
-        </>
-    );
-};
+</>;
+}

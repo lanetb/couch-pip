@@ -5,14 +5,14 @@ import { definePlugin, routerHook } from "./decky";
 import { PipOuter } from "./pip";
 import { Settings } from "./settings";
 import { setState } from "./store";
-import { startForgejoChecks } from "./forgejo";
+import { stopAir } from "./air";
 import { PLUGIN_NAME, ViewMode } from "./util";
 
 export default definePlugin(() => {
     // Start closed after every reboot or reload; settings are remembered.
     setState({ viewMode: ViewMode.Closed, visible: true });
-    routerHook.addGlobalComponent("CouchPiP", PipOuter);
-    const stopUpdates = startForgejoChecks();
+    routerHook.addGlobalComponent("CouchAir", PipOuter);
+
 
     return {
         name: PLUGIN_NAME,
@@ -20,8 +20,8 @@ export default definePlugin(() => {
         icon: <FaTv />,
         content: <Settings />,
         onDismount() {
-            routerHook.removeGlobalComponent("CouchPiP");
-            stopUpdates();
+            routerHook.removeGlobalComponent("CouchAir");
+            void stopAir();
         },
     };
 });

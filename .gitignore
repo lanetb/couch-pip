@@ -1,6 +1,8 @@
 node_modules/
 __pycache__/
+*.py[cod]
 *.zip
-!couch-pip.zip
-!releases/*.zip
-out/
+.env
+.env.*
+.DS_Store
+!Couch-Air-*.zip
